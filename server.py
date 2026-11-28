@@ -1925,6 +1925,9 @@ def route(path, body, a):
         return 200, {'coin': a['coin'], 'score': a['police_score']}
     if path.startswith('/police/'):
         if path == '/police/police_report/':
+            # Inspectors (bazras), police and free admins may file bans; any target is allowed, police included.
+            if not a or not (a.get('bazras') or a.get('police_license') or a.get('free_admin')):
+                return 403, {'error': 'inspector or police only'}
             guilty_id = body.get('arrest_id') or body.get('police_call_id')
             target = _find_account(guilty_id)
             if target and int(body.get('ban_time') or 0) > 0:
