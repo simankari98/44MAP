@@ -648,6 +648,7 @@ def admin_users():
             'title': acct.get('title', ''),
             'title_color': acct.get('title_color', ''),
             'bazras': bool(acct.get('bazras')),
+            'stealth': bool(acct.get('stealth')),
             'free_admin': bool(acct.get('free_admin')),
             'ban_time': acct.get('ban_time', 0),
             'police_license': bool(acct.get('police_license')),
@@ -878,6 +879,9 @@ def route_admin(path, body):
         if body.get('value') is None and body.get('admin') is None:
             target['bazras'] = True
             _log_event('grant_bazras', ADMIN_ACTOR, target['username'])
+    elif path == '/admin/grant_stealth/':
+        target['stealth'] = bool(body.get('value'))
+        _log_event('grant_stealth' if target['stealth'] else 'revoke_stealth', ADMIN_ACTOR, target['username'])
     elif path == '/admin/ban/':
         hours = float(body.get('hours') or 1)
         _apply_ban(target, int(hours * 3600))

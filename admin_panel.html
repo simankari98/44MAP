@@ -222,6 +222,7 @@ function userActions(u){
       '<button onclick="setCup(' + u.id + ')">تعیین جام</button>' +
       '<button onclick="lbHide(' + u.id + ',' + (u.hide_leaderboard ? 'false' : 'true') + ')">' + (u.hide_leaderboard ? 'برگرداندن به لیدربورد' : 'حذف از لیدربورد') + '</button>' +
       '<button class="p" onclick="bazras(' + u.id + ',' + (u.bazras ? 'false' : 'true') + ')">' + (u.bazras ? 'گرفتن بازرسی' : 'دادن بازرسی') + '</button>' +
+      '<button class="p" onclick="stealth(' + u.id + ',' + (u.stealth ? 'false' : 'true') + ')">' + (u.stealth ? 'برداشتن مخفی شدن' : 'دادن مخفی شدن') + '</button>' +
       '<button class="p" onclick="adm(' + u.id + ',' + (u.free_admin ? 'false' : 'true') + ')">' + (u.free_admin ? 'گرفتن ادمین' : 'دادن ادمین') + '</button>' +
       '<button onclick="police(' + u.id + ',' + (u.police_license ? 'false' : 'true') + ')">' + (u.police_license ? 'گرفتن مجوز پلیس' : 'دادن مجوز پلیس') + '</button>' +
       (u.ban_time > 0 ? '<button onclick="unban(' + u.id + ')">رفع بن</button>' : '<button class="b" onclick="ban(' + u.id + ')">بن ۱ ساعت</button>') +
@@ -379,6 +380,7 @@ async function editTitle(id){
 async function setCup(id){ var v = prompt('جام جدید؟'); if (v === null) return; await api('/admin/set_cup/', {id:id, amount:parseInt(v || '0', 10)}); toast('جام تنظیم شد'); refresh(); }
 async function lbHide(id,v){ await api('/admin/leaderboard_hide/', {id:id, hidden:v}); toast(v ? 'از لیدربورد حذف شد' : 'به لیدربورد برگشت'); refresh(); }
 async function bazras(id,v){ await api('/admin/grant_bazras/', {id:id, value:v}); toast(v ? 'پنل بازرسی داده شد' : 'بازرسی گرفته شد'); refresh(); }
+async function stealth(id,v){ await api('/admin/grant_stealth/', {id:id, value:v}); toast(v ? 'مخفی شدن داده شد' : 'مخفی شدن برداشته شد'); refresh(); }
 async function adm(id,v){ await api('/admin/grant_bazras/', {id:id, admin:v}); toast(v ? 'ادمین داده شد' : 'ادمین گرفته شد'); refresh(); }
 async function police(id,v){ await api('/admin/grant_police/', {id:id, value:v}); toast(v ? 'مجوز پلیس داده شد' : 'مجوز پلیس گرفته شد'); refresh(); }
 async function ban(id){ await api('/admin/ban/', {id:id, hours:1}); toast('بن شد'); refresh(); }
