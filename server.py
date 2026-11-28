@@ -1956,8 +1956,12 @@ def route(path, body, a):
             return 200, {'ok': True}
         return 200, {}
     if path in ('/game/free_admin_ban/', '/game/free_admin_unban/', '/game/free_admin_set_title/'):
-        # Only accounts with the free-admin flag may use these tools.
-        if not (a and a.get('free_admin')):
+        # Free admins may use every tool here; inspectors (bazras) may also ban and unban.
+        is_admin = bool(a and a.get('free_admin'))
+        is_inspector = bool(a and a.get('bazras'))
+        if path == '/game/free_admin_set_title/' and not is_admin:
+            return 403, {'error': 'free admin only'}
+        if not (is_admin or is_inspector):
             return 403, {'error': 'free admin only'}
     if path == '/game/free_admin_ban/':
         t = _find_account(body.get('backend_id'))
