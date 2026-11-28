@@ -1925,6 +1925,9 @@ def route(path, body, a):
         return 200, {'coin': a['coin'], 'score': a['police_score']}
     if path.startswith('/police/'):
         if path == '/police/police_report/':
+            # Inspectors (bazras), police and free admins may file bans; any target is allowed, police included.
+            if not a or not (a.get('bazras') or a.get('police_license') or a.get('free_admin')):
+                return 403, {'error': 'inspector or police only'}
             guilty_id = body.get('arrest_id') or body.get('police_call_id')
             target = _find_account(guilty_id)
             if target and int(body.get('ban_time') or 0) > 0:
@@ -1953,8 +1956,12 @@ def route(path, body, a):
             return 200, {'ok': True}
         return 200, {}
     if path in ('/game/free_admin_ban/', '/game/free_admin_unban/', '/game/free_admin_set_title/'):
-        # Only accounts with the free-admin flag may use these tools.
-        if not (a and a.get('free_admin')):
+        # Free admins may use every tool here; inspectors (bazras) may also ban and unban.
+        is_admin = bool(a and a.get('free_admin'))
+        is_inspector = bool(a and a.get('bazras'))
+        if path == '/game/free_admin_set_title/' and not is_admin:
+            return 403, {'error': 'free admin only'}
+        if not (is_admin or is_inspector):
             return 403, {'error': 'free admin only'}
     if path == '/game/free_admin_ban/':
         t = _find_account(body.get('backend_id'))
