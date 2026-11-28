@@ -658,6 +658,46 @@ def admin_users():
     return out
 
 
+def _apply_ban(acct, seconds):
+    now = int(time.time())
+    seconds = max(0, int(seconds))
+    acct['ban_time'] = seconds
+    acct['ban_until'] = now + seconds if seconds > 0 else 0
+
+
+def _apply_jail(acct, seconds):
+    now = int(time.time())
+    seconds = max(0, int(seconds))
+    acct['jail_time'] = seconds
+    acct['jail_until'] = now + seconds if seconds > 0 else 0
+    acct['in_prison'] = seconds > 0
+
+
+def _sync_timers(acct, now=None):
+    """Store expiry timestamps and expose the remaining seconds as ban_time/jail_time."""
+    now = int(time.time()) if now is None else int(now)
+    if not acct.get('ban_until') and int(acct.get('ban_time') or 0) > 0:
+        acct['ban_until'] = now + int(acct['ban_time'])
+    if not acct.get('jail_until') and int(acct.get('jail_time') or 0) > 0:
+        acct['jail_until'] = now + int(acct['jail_time'])
+    bu = int(acct.get('ban_until') or 0)
+    if bu:
+        left = bu - now
+        acct['ban_time'] = max(0, left)
+        if left <= 0:
+            acct['ban_until'] = 0
+    ju = int(acct.get('jail_until') or 0)
+    if ju:
+        left = ju - now
+        if left <= 0:
+            acct['jail_until'] = 0
+            acct['jail_time'] = 0
+            acct['in_prison'] = False
+        else:
+            acct['jail_time'] = left
+            acct['in_prison'] = True
+
+
 def _log_event(kind, actor, target, detail=''):
     logs = state.setdefault('admin_log', [])
     nxt = int(state.get('admin_log_next', 1))
@@ -706,7 +746,7 @@ def route_admin(path, body):
         with _lock:
             for acct in state.get('accounts', {}).values():
                 if acct.get('username') in names and int(acct.get('ban_time', 0) or 0) > 0:
-                    acct['ban_time'] = 0
+                    _apply_ban(acct, 0)
                     acct['chat_strikes'] = 0
                     acct['chat_spam'] = 0
                     _log_event('unban', 'system', acct['username'], 'بازگردانی بن چت')
@@ -840,10 +880,10 @@ def route_admin(path, body):
             _log_event('grant_bazras', ADMIN_ACTOR, target['username'])
     elif path == '/admin/ban/':
         hours = float(body.get('hours') or 1)
-        target['ban_time'] = int(hours * 3600)
+        _apply_ban(target, int(hours * 3600))
         _log_event('ban', ADMIN_ACTOR, target['username'], str(hours) + ' ساعت')
     elif path == '/admin/unban/':
-        target['ban_time'] = 0
+        _apply_ban(target, 0)
         _log_event('unban', ADMIN_ACTOR, target['username'])
     elif path == '/admin/set_coin/':
         target['coin'] = amount
@@ -1207,6 +1247,10 @@ def route(path, body, a):
         '/game/finish_game/', '/game/select_map/',
     }
     server_authorized = body.pop('_game_server_authorized', False) is True
+    if a is not None:
+        _sync_timers(a, now)
+        if int(a.get('ban_time') or 0) > 0 and not server_authorized and path.startswith(('/game/', '/mobile/', '/shop/', '/police/')):
+            return 403, {'error': 'banned', 'ban_time': a['ban_time'], 'coin': a.get('coin', 0)}
     if path in server_routes:
         if GAME_SERVER_TOKEN and not server_authorized:
             return 403, {'error': 'invalid game server token'}
@@ -1412,9 +1456,7 @@ def route(path, body, a):
         if price and a['coin'] < price:
             return 400, {'coin': a['coin']}
         a['coin'] -= price
-        a['jail_time'] = max(0, int(a.get('jail_time') or 0) - red)
-        if a['jail_time'] <= 0:
-            a['in_prison'] = False
+        _apply_jail(a, max(0, int(a.get('jail_time') or 0) - red))
         save_state()
         return 200, {'coin': a['coin'], 'jail_time': a['jail_time']}
     if path == '/game/job_done/':
@@ -1886,31 +1928,27 @@ def route(path, body, a):
             guilty_id = body.get('arrest_id') or body.get('police_call_id')
             target = _find_account(guilty_id)
             if target and int(body.get('ban_time') or 0) > 0:
-                target['ban_time'] = int(body.get('ban_time') or 0)
-                target['jail_time'] = int(body.get('jail_time') or 0)
-                target['in_prison'] = target['jail_time'] > 0
+                _apply_ban(target, int(body.get('ban_time') or 0))
+                _apply_jail(target, int(body.get('jail_time') or 0))
                 _log_event('ban', (a or {}).get('username', 'پلیس'), target['username'], 'گزارش پلیس: ' + str(target['ban_time'] // 3600) + ' ساعت')
                 save_state()
                 return 200, {'job_done': True}
             return 200, {'job_done': False}
         if path == '/police/jail_exit/':
-            a['jail_time'] = 0
-            a['in_prison'] = False
+            _apply_jail(a, 0)
             save_state()
             return 200, {'jail_time': 0}
         if path == '/police/police_arrest/':
             for guilty in body.get('guilties', []):
                 target = _find_account(guilty)
                 if target:
-                    target['jail_time'] = max(int(target.get('jail_time') or 0), 60)
-                    target['in_prison'] = True
+                    _apply_jail(target, max(int(target.get('jail_time') or 0), 60))
             save_state()
             return 200, {'ok': True}
         if path == '/police/i_kill/':
             target = _find_account(body.get('dead_id'))
             if target:
-                target['in_prison'] = True
-                target['jail_time'] = max(int(target.get('jail_time') or 0), 120)
+                _apply_jail(target, max(int(target.get('jail_time') or 0), 120))
                 save_state()
             return 200, {'ok': True}
         return 200, {}
@@ -1921,14 +1959,14 @@ def route(path, body, a):
     if path == '/game/free_admin_ban/':
         t = _find_account(body.get('backend_id'))
         if t is not None:
-            t['ban_time'] = int(float(body.get('time') or 1) * 3600)
+            _apply_ban(t, int(float(body.get('time') or 1) * 3600))
             _log_event('ban', (a or {}).get('username', 'ادمین آزاد'), t['username'], 'بازی آزاد')
             save_state()
         return 200, {}
     if path == '/game/free_admin_unban/':
         t = _find_account(body.get('backend_id'))
         if t is not None:
-            t['ban_time'] = 0
+            _apply_ban(t, 0)
             _log_event('unban', (a or {}).get('username', 'ادمین آزاد'), t['username'], 'بازی آزاد')
             save_state()
         return 200, {}
