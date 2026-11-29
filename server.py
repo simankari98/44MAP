@@ -1429,7 +1429,20 @@ def route(path, body, a):
         save_state()
         return 200, {'coin': a['coin'], 'character': dict(c)}
     if path == '/shop/unlock_animation/':
-        return 200, {'character_id': body.get('character_id'), 'coin': a['coin'], 'unlocks': []}
+        # Charges the server-side animation price once per character and stores the unlock.
+        key = str(body.get('character_id') or body.get('animation_id') or '').strip()[:64]
+        if not key:
+            return 400, {'error': 'missing character_id'}
+        unlocks = a.setdefault('animations', {})
+        if key in unlocks:
+            return 200, {'character_id': key, 'coin': a['coin'], 'unlocks': list(unlocks.keys()), 'already_unlocked': True}
+        price = max(0, int(SYNC_PRICES.get('animation_price', 0)))
+        if a['coin'] < price:
+            return 400, {'error': 'not enough coin', 'coin': a['coin'], 'price': price}
+        a['coin'] -= price
+        unlocks[key] = True
+        save_state()
+        return 200, {'character_id': key, 'coin': a['coin'], 'unlocks': list(unlocks.keys())}
     if path == '/game/purchase_with_coin/':
         price = max(0, int(body.get('price') or 0))
         if a['coin'] < price:
