@@ -1308,19 +1308,17 @@ def route_mobile(path, body, a):
             return 200, {'kicked': True, 'members': _clan_members(c, a)}
         new_rank = str(body.get('rank') or '')
         if new_rank:
+            if not actor_is_leader:
+                return 403, {'error': 'only the clan leader can change ranks'}
             if new_rank not in CLAN_RANKS:
                 return 400, {'error': 'invalid clan rank'}
             if target.get('rank') == 'Leader' and new_rank != 'Leader':
                 return 400, {'error': 'use leadership transfer to change the leader'}
             if new_rank == 'Leader':
-                if not actor_is_leader:
-                    return 403, {'error': 'only the clan leader can transfer leadership'}
                 if not is_self:
                     actor['rank'] = 'Coleader'
                     target['rank'] = 'Leader'
                     c['owner_id'] = target.get('username')
-            elif new_rank == 'Coleader' and not actor_is_leader:
-                return 403, {'error': 'only the clan leader can promote to co-leader'}
             else:
                 target['rank'] = new_rank
         save_state()
