@@ -1052,6 +1052,7 @@ def _clan_by_id(cid):
         return None
     for c in _clan_state():
         if int(c.get('id', 0)) == cid:
+            _ensure_member_ids(c)
             return c
     return None
 
@@ -1061,6 +1062,56 @@ def _my_clan(a):
     if cid is None:
         return None
     return _clan_by_id(cid)
+
+
+def _ensure_member_ids(c):
+    for m in c.get('members', []):
+        if m.get('id') is None:
+            state['membershipCounter'] = int(state.get('membershipCounter', 0)) + 1
+            m['id'] = state['membershipCounter']
+
+
+def _find_member(c, body):
+    _ensure_member_ids(c)
+    mid = body.get('membership_id') or body.get('id')
+    player = body.get('player_id') or body.get('username')
+    for m in c.get('members', []):
+        if mid not in (None, '') and str(m.get('id')) == str(mid):
+            return m
+        if player and str(m.get('username')) == str(player):
+            return m
+    return None
+
+
+def _as_int(value, default=0):
+    try:
+        return int(value)
+    except Exception:
+        return default
+
+
+def _clan_log(c, kind, amount, by):
+    log = c.setdefault('log', [])
+    log.append({'type': kind, 'amount': int(amount), 'by': by, 'at': int(time.time())})
+    if len(log) > 200:
+        del log[0:len(log) - 200]
+
+
+def _rank_index(rank):
+    return CLAN_RANKS.index(rank) if rank in CLAN_RANKS else 0
+
+
+def _transfer_leadership_if_needed(c):
+    members = c.get('members', [])
+    if not members or any(m.get('rank') == 'Leader' for m in members):
+        return
+    best = max(members, key=lambda m: _rank_index(m.get('rank')))
+    best['rank'] = 'Leader'
+    c['owner_id'] = best.get('username')
+
+
+def _actor_member(c, a):
+    return next((m for m in c.get('members', []) if m.get('username') == a['username']), None)
 
 
 def _member_row(c, m, a, index):
@@ -1163,27 +1214,32 @@ def route_mobile(path, body, a):
         key = 'bank' if path.endswith('bank_leaderboard/') else 'score'
         return 200, {'clans': _clan_leaderboard(key)}
     if path == '/mobile/list_clan_transactions/':
-        return 200, {'message': []}
+        c = _my_clan(a)
+        rows = list(reversed(c.get('log', [])))[:100] if c else []
+        return 200, {'transactions': rows, 'message': rows}
     if path == '/mobile/create_clan/':
+        if _my_clan(a) is not None:
+            return 409, {'error': 'leave your current clan first'}
         name = str(body.get('name') or '').strip()[:24]
         if not name:
-            return 400, {}
+            return 400, {'error': 'clan name is required'}
         price = CLAN_LEVELS[0]['price']
         if a['coin'] < price:
-            return 402, {'coin': a['coin']}
+            return 402, {'error': 'not enough coin', 'coin': a['coin']}
         a['coin'] -= price
         state['clanCounter'] = int(state.get('clanCounter', 0)) + 1
-        c = {'id': state['clanCounter'], 'name': name, 'level': 1, 'badge_id': int(body.get('badge_id') or 0),
+        c = {'id': state['clanCounter'], 'name': name, 'level': 1, 'badge_id': _as_int(body.get('badge_id')),
              'type': str(body.get('type') or 'Public'), 'description': str(body.get('description') or '')[:80],
-             'members': [], 'bank': 0, 'total_score': 0, 'owner_id': a['username']}
+             'members': [], 'bank': 0, 'total_score': 0, 'owner_id': a['username'], 'log': []}
         _clan_state().append(c)
         _add_to_clan(c, a, 'Leader')
+        _clan_log(c, 'create', price, a['username'])
         save_state()
         return 200, {'clan': _clan_public(c), 'coin': a['coin']}
     if path == '/mobile/join_clan/':
         c = _clan_by_id(body.get('id'))
         if c is None:
-            return 404, {}
+            return 404, {'error': 'clan not found'}
         if a.get('clan_id') is not None and int(a['clan_id']) != int(c.get('id', -1)):
             return 409, {'error': 'leave your current clan first'}
         capacity = CLAN_LEVELS[min(max(int(c.get('level', 1)), 1), len(CLAN_LEVELS)) - 1]['max_count']
@@ -1204,19 +1260,21 @@ def route_mobile(path, body, a):
             _remove_from_clan(c, a)
             if not c.get('members'):
                 _clan_state().remove(c)
+            else:
+                _transfer_leadership_if_needed(c)
             save_state()
         return 200, {}
     if path == '/mobile/update_clan/':
         c = _my_clan(a)
         if c is None:
-            return 404, {}
-        member = next((m for m in c.get('members', []) if m.get('username') == a['username']), None)
+            return 404, {'error': 'you are not in a clan'}
+        member = _actor_member(c, a)
         if not member or member.get('rank') not in ('Leader', 'Coleader'):
             return 403, {'error': 'clan leader permission required'}
         if body.get('name'):
             c['name'] = str(body.get('name'))[:24]
         if body.get('badge_id') is not None:
-            c['badge_id'] = int(body.get('badge_id') or 0)
+            c['badge_id'] = _as_int(body.get('badge_id'))
         if body.get('type'):
             c['type'] = str(body.get('type'))
         if body.get('description') is not None:
@@ -1226,56 +1284,82 @@ def route_mobile(path, body, a):
     if path == '/mobile/update_clan_membership/':
         c = _my_clan(a)
         if c is None:
-            return 404, {}
-        actor = next((m for m in c.get('members', []) if m.get('username') == a['username']), None)
+            return 404, {'error': 'you are not in a clan'}
+        actor = _actor_member(c, a)
         if not actor or actor.get('rank') not in ('Leader', 'Coleader'):
             return 403, {'error': 'clan moderation permission required'}
-        mid = body.get('membership_id') or body.get('id')
-        valid_ranks = ('Normal', 'Elder', 'Coleader', 'Leader')
-        if body.get('rank') and str(body['rank']) not in valid_ranks:
-            return 400, {'error': 'invalid clan rank'}
-        for m in list(c.get('members', [])):
-            if str(m.get('id')) == str(mid):
-                if m.get('rank') == 'Leader' and actor.get('rank') != 'Leader':
-                    return 403, {'error': 'only the clan leader can change the leader'}
-                if body.get('rank'):
-                    m['rank'] = str(body.get('rank'))
-                if body.get('kick'):
-                    c['members'].remove(m)
-                    t = state['accounts'].get(m.get('username'))
-                    if t:
-                        t['clan_id'] = None
-                break
+        target = _find_member(c, body)
+        if target is None:
+            return 404, {'error': 'member not found'}
+        actor_is_leader = actor.get('rank') == 'Leader'
+        is_self = target.get('username') == a['username']
+        wants_kick = bool(body.get('kick')) or str(body.get('action', '')).lower() == 'kick'
+        if wants_kick:
+            if is_self:
+                return 400, {'error': 'you cannot kick yourself, leave the clan instead'}
+            if target.get('rank') == 'Leader' or (target.get('rank') == 'Coleader' and not actor_is_leader):
+                return 403, {'error': 'you cannot kick this member'}
+            c['members'] = [m for m in c.get('members', []) if m is not target]
+            c['requests'] = [u for u in c.get('requests', []) if u != target.get('username')]
+            t = state['accounts'].get(target.get('username'))
+            if t and t.get('clan_id') == c.get('id'):
+                t['clan_id'] = None
+            save_state()
+            return 200, {'kicked': True, 'members': _clan_members(c, a)}
+        new_rank = str(body.get('rank') or '')
+        if new_rank:
+            if new_rank not in CLAN_RANKS:
+                return 400, {'error': 'invalid clan rank'}
+            if target.get('rank') == 'Leader' and new_rank != 'Leader':
+                return 400, {'error': 'use leadership transfer to change the leader'}
+            if new_rank == 'Leader':
+                if not actor_is_leader:
+                    return 403, {'error': 'only the clan leader can transfer leadership'}
+                if not is_self:
+                    actor['rank'] = 'Coleader'
+                    target['rank'] = 'Leader'
+                    c['owner_id'] = target.get('username')
+            elif new_rank == 'Coleader' and not actor_is_leader:
+                return 403, {'error': 'only the clan leader can promote to co-leader'}
+            else:
+                target['rank'] = new_rank
         save_state()
         return 200, {'members': _clan_members(c, a)}
     if path in ('/mobile/upgrade_clan/', '/mobile/upgrade_clan_with_bank/'):
         c = _my_clan(a)
         if c is None:
-            return 404, {}
+            return 404, {'error': 'you are not in a clan'}
+        actor = _actor_member(c, a)
+        if not actor or actor.get('rank') not in ('Leader', 'Coleader'):
+            return 403, {'error': 'clan leader permission required'}
         lvl = int(c.get('level', 1))
         if lvl >= len(CLAN_LEVELS):
-            return 400, {}
+            return 400, {'error': 'clan is already at max level'}
         price = CLAN_LEVELS[lvl]['price']
         if path.endswith('with_bank/'):
             if int(c.get('bank', 0)) < price:
-                return 400, {}
+                return 400, {'error': 'not enough money in the clan bank'}
             c['bank'] = int(c.get('bank', 0)) - price
         else:
             if a['coin'] < price:
-                return 400, {}
+                return 400, {'error': 'not enough coin', 'coin': a['coin']}
             a['coin'] -= price
         c['level'] = lvl + 1
+        _clan_log(c, 'upgrade', price, a['username'])
         save_state()
         return 200, {'clan': _clan_public(c), 'coin': a['coin']}
     if path == '/mobile/deposit_clan_bank/':
         c = _my_clan(a)
         if c is None:
-            return 404, {}
-        amt = max(0, int(body.get('amount') or body.get('coin') or 0))
+            return 404, {'error': 'you are not in a clan'}
+        amt = max(0, _as_int(body.get('amount') or body.get('coin')))
+        if amt <= 0:
+            return 400, {'error': 'amount must be positive'}
         if a['coin'] < amt:
-            return 400, {}
+            return 400, {'error': 'not enough coin', 'coin': a['coin']}
         a['coin'] -= amt
         c['bank'] = int(c.get('bank', 0)) + amt
+        _clan_log(c, 'deposit', amt, a['username'])
         save_state()
         return 200, {'coin': a['coin'], 'clan': _clan_public(c)}
     if path == '/mobile/list_friends/':
