@@ -95,6 +95,7 @@ td .actions{flex-wrap:nowrap}
       <button data-tab="bans" onclick="tab('bans')">سابقه بن</button>
       <button data-tab="chat" onclick="tab('chat')">سابقه چت</button>
       <button data-tab="calls" onclick="tab('calls')">سابقه پلیس</button>
+      <button data-tab="gifts" onclick="tab('gifts')">کد هدیه</button>
     </div>
   </div>
 
@@ -102,6 +103,7 @@ td .actions{flex-wrap:nowrap}
     <input id="search" placeholder="جستجو: نام یا شناسه" oninput="renderTab()">
     <input id="roomBox" placeholder="اتاق چت (پیش‌فرض PublicChat)" value="PublicChat" style="display:none" oninput="renderTab()">
     <button class="g" id="giveAllBtn" onclick="giveAll()">سکه به همه</button>
+    <button class="g" id="giftNewBtn" onclick="giftCreate()" style="display:none">ساخت کد هدیه</button>
     <button class="g" onclick="exportData()">خروجی گرفتن دیتا</button>
     <label class="g" style="cursor:pointer">وارد کردن دیتا<input type="file" accept="application/json,.json" onchange="importData(this)" style="display:none"></label>
   </div>
@@ -190,7 +192,8 @@ function tab(t){
   document.querySelectorAll('#tabs button').forEach(function(b){ b.classList.toggle('on', b.dataset.tab === t); });
   document.getElementById('roomBox').style.display = t === 'chat' ? 'block' : 'none';
   document.getElementById('giveAllBtn').style.display = t === 'users' ? 'inline-block' : 'none';
-  document.getElementById('search').placeholder = t === 'users' || t === 'police' ? 'جستجو: نام یا شناسه' : 'فیلتر: نام کاربر';
+  document.getElementById('giftNewBtn').style.display = t === 'gifts' ? 'inline-block' : 'none';
+  document.getElementById('search').placeholder = t === 'users' || t === 'police' ? 'جستجو: نام یا شناسه' : (t === 'gifts' ? 'فیلتر: کد یا یادداشت' : 'فیلتر: نام کاربر');
   renderTab();
 }
 
@@ -211,6 +214,7 @@ function renderTab(){
   if (TAB === 'bans') return renderBans();
   if (TAB === 'chat') return renderChat();
   if (TAB === 'calls') return renderCalls();
+  if (TAB === 'gifts') return renderGifts();
 }
 
 function userActions(u){
@@ -358,7 +362,8 @@ var KIND_FA = {
   server_rename:'تغییر اسم لابی', server_hide:'پنهان کردن لابی', server_show:'نمایش لابی', server_access:'تغییر افراد مجاز لابی',
   grant_bazras:'دادن بازرسی', revoke_bazras:'گرفتن بازرسی', grant_admin:'دادن ادمین', revoke_admin:'گرفتن ادمین',
   grant_police:'دادن مجوز پلیس', revoke_police:'گرفتن مجوز پلیس',
-  ban:'بن', unban:'رفع بن', give_coin:'افزودن سکه', set_coin:'تعیین سکه', set_title:'تغییر عنوان'
+  ban:'بن', unban:'رفع بن', give_coin:'افزودن سکه', set_coin:'تعیین سکه', set_title:'تغییر عنوان',
+  gift_create:'ساخت کد هدیه', gift_delete:'حذف کد هدیه', gift_toggle:'تغییر وضعیت کد هدیه', gift_redeem:'استفاده از کد هدیه'
 };
 
 function userHist(username){
@@ -405,6 +410,57 @@ async function accessServer(id){
   if (v === null) return;
   await api('/admin/server_access/', {server_id:id, usernames:v});
   toast('لیست افراد مجاز ذخیره شد'); renderTab();
+}
+
+function fmtUnix(t){ return new Date(Number(t) * 1000).toISOString().slice(0, 19).replace('T', ' '); }
+
+async function renderGifts(){
+  var j = await api('/admin/gifts/');
+  var s = q();
+  var list = (j.gifts || []).filter(function(g){
+    return !s || String(g.code).toLowerCase().includes(s) || String(g.note || '').toLowerCase().includes(s);
+  });
+  var rows = list.map(function(g){
+    var stClass = g.status === 'فعال' ? 'on' : (g.status === 'غیرفعال' ? 'bad' : 'warn');
+    var st = '<span class="tag ' + stClass + '">' + esc(g.status) + '</span>';
+    var actions = '<button class="ghost" onclick="giftToggle(\'' + esc(g.code) + '\',' + (g.active ? 'false' : 'true') + ')">' + (g.active ? 'غیرفعال کن' : 'فعال کن') + '</button>' +
+      '<button class="b" onclick="giftDelete(\'' + esc(g.code) + '\')">حذف</button>';
+    var redeemers = (g.used_by && g.used_by.length) ? g.used_by.join('، ') : 'هنوز استفاده نشده';
+    return {
+      cells: [esc(g.display_code), '<span class="coin">' + money(g.coin) + '</span>', esc(g.uses + ' / ' + g.max_uses),
+              esc(g.expires_at ? fmtUnix(g.expires_at) : 'بدون انقضا'), st, esc(g.note || '-'),
+              '<div class="actions">' + actions + '</div>'],
+      card: '<div class="card"><div class="card-head"><div class="card-title">' + esc(g.display_code) + '</div>' + st + '</div>' +
+            '<div class="kv"><span>سکه: <b class="coin">' + money(g.coin) + '</b></span><span>استفاده: <b>' + esc(g.uses + ' / ' + g.max_uses) + '</b></span></div>' +
+            '<div class="card-sub">انقضا: ' + esc(g.expires_at ? fmtUnix(g.expires_at) : 'بدون انقضا') + (g.note ? ' · ' + esc(g.note) : '') + '</div>' +
+            '<div class="card-sub">استفاده‌کنندگان: ' + esc(redeemers) + '</div>' +
+            '<div class="actions">' + actions + '</div></div>'
+    };
+  });
+  show(['کد','سکه','استفاده','انقضا','وضعیت','یادداشت','عملیات'], rows, 'کد هدیه‌ای ساخته نشده');
+}
+
+async function giftCreate(){
+  var coin = prompt('تعداد سکه هدیه؟', '10000'); if (coin === null) return;
+  var uses = prompt('چند نفر (هر نفر فقط یک بار) بتوانند استفاده کنند؟', '1'); if (uses === null) return;
+  var hours = prompt('انقضا بر حسب ساعت؟ خالی = بدون انقضا', ''); if (hours === null) return;
+  var code = prompt('کد دلخواه؟ خالی = کد تصادفی ساخته شود', ''); if (code === null) return;
+  var note = prompt('یادداشت (اختیاری)', ''); if (note === null) return;
+  var j = await api('/admin/gift_create/', {coin: coin, max_uses: uses, expires_hours: hours, code: code, note: note});
+  if (!j.ok) { toast('خطا: ' + (j.error || 'نامشخص')); return; }
+  alert('کد هدیه ساخته شد:\n' + j.gift.display_code);
+  renderTab();
+}
+async function giftToggle(code, active){
+  var j = await api('/admin/gift_toggle/', {code: code, active: active});
+  toast(j.ok ? (active ? 'فعال شد' : 'غیرفعال شد') : ('خطا: ' + (j.error || 'نامشخص')));
+  renderTab();
+}
+async function giftDelete(code){
+  if (!confirm('این کد هدیه برای همیشه حذف شود؟')) return;
+  var j = await api('/admin/gift_delete/', {code: code});
+  toast(j.ok ? 'کد حذف شد' : ('خطا: ' + (j.error || 'نامشخص')));
+  renderTab();
 }
 
 (function(){

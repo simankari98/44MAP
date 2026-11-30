@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Animal Rush backend - Railway edition (zero dependency, python stdlib only).
-import base64, hashlib, hmac, http.client, json, os, random, re, threading, time
+import base64, hashlib, hmac, http.client, json, os, random, re, secrets, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
@@ -735,6 +735,114 @@ def _register_allowed(ip):
     return True
 
 
+# ---- gift codes ----
+# کد هدیه: ادمین می‌سازد، بازیکن در بخش کد هدیه وارد می‌کند و سکه می‌گیرد.
+GIFT_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'  # بدون 0/O/1/I که اشتباه خوانده نشوند
+GIFT_MAX_COIN = 10000000
+GIFT_MAX_USES = 10000
+
+
+def _normalize_gift_code(raw):
+    return re.sub(r'[^A-Z0-9]', '', str(raw or '').upper())
+
+
+def _format_gift_code(code):
+    return '-'.join(code[i:i + 4] for i in range(0, len(code), 4))
+
+
+def _gift_status(g, now=None):
+    now = now or time.time()
+    if not g.get('active', True):
+        return 'غیرفعال'
+    if g.get('expires_at') and now >= g['expires_at']:
+        return 'منقضی شده'
+    if g.get('uses', 0) >= g.get('max_uses', 1):
+        return 'تمام شده'
+    return 'فعال'
+
+
+def _gift_public(g):
+    return {
+        'code': g['code'], 'display_code': _format_gift_code(g['code']),
+        'coin': g['coin'], 'max_uses': g['max_uses'], 'uses': g.get('uses', 0),
+        'used_by': list(g.get('used_by', [])), 'expires_at': g.get('expires_at', 0),
+        'created_at': g.get('created_at', 0), 'note': g.get('note', ''),
+        'active': g.get('active', True), 'status': _gift_status(g),
+    }
+
+
+def _admin_gift_create(body):
+    try:
+        coin = int(body.get('coin') or 0)
+    except (TypeError, ValueError, OverflowError):
+        return 400, {'error': 'تعداد سکه باید عدد صحیح باشد'}
+    if coin <= 0 or coin > GIFT_MAX_COIN:
+        return 400, {'error': 'تعداد سکه باید بین ۱ و %d باشد' % GIFT_MAX_COIN}
+    try:
+        max_uses = int(body.get('max_uses') or 1)
+    except (TypeError, ValueError, OverflowError):
+        return 400, {'error': 'تعداد دفعات استفاده باید عدد صحیح باشد'}
+    if max_uses < 1 or max_uses > GIFT_MAX_USES:
+        return 400, {'error': 'تعداد دفعات استفاده باید بین ۱ و %d باشد' % GIFT_MAX_USES}
+    expires_at = 0
+    raw_hours = str(body.get('expires_hours') or '').strip()
+    if raw_hours:
+        try:
+            hours = float(raw_hours)
+        except (TypeError, ValueError, OverflowError):
+            return 400, {'error': 'مدت انقضا باید عدد باشد'}
+        if hours <= 0 or hours > 24 * 365 * 10:
+            return 400, {'error': 'مدت انقضا نامعتبر است'}
+        expires_at = int(time.time() + hours * 3600)
+    code = _normalize_gift_code(body.get('code'))
+    if body.get('code') and not re.fullmatch(r'[A-Z0-9]{4,32}', code):
+        return 400, {'error': 'کد دلخواه باید بین ۴ تا ۳۲ حرف انگلیسی یا عدد باشد'}
+    gifts = state.setdefault('gift_codes', {})
+    if code and code in gifts:
+        return 409, {'error': 'این کد قبلاً ساخته شده'}
+    if not code:
+        for _ in range(20):
+            candidate = ''.join(secrets.choice(GIFT_CODE_ALPHABET) for _ in range(12))
+            if candidate not in gifts:
+                code = candidate
+                break
+        if not code:
+            return 500, {'error': 'ساخت کد ناموفق بود، دوباره تلاش کنید'}
+    gift = {
+        'code': code, 'coin': coin, 'max_uses': max_uses, 'uses': 0, 'used_by': [],
+        'expires_at': expires_at, 'note': str(body.get('note') or '')[:100],
+        'created_at': int(time.time()), 'active': True,
+    }
+    gifts[code] = gift
+    _log_event('gift_create', ADMIN_ACTOR, _format_gift_code(code), '%d سکه، %d بار' % (coin, max_uses))
+    save_state()
+    return 200, {'ok': True, 'gift': _gift_public(gift)}
+
+
+def _redeem_gift_code(a, body):
+    code = _normalize_gift_code(body.get('code') or body.get('gift_code') or body.get('redeem_code'))
+    if not code:
+        return 400, {'coin': a['coin'], 'error': 'کد را وارد کنید'}
+    gift = state.get('gift_codes', {}).get(code)
+    if gift is None:
+        return 400, {'coin': a['coin'], 'error': 'کد اشتباه است'}
+    status = _gift_status(gift)
+    if status != 'فعال':
+        return 400, {'coin': a['coin'], 'error': 'کد ' + status + ' است'}
+    if a['username'] in gift.get('used_by', []):
+        return 400, {'coin': a['coin'], 'error': 'این کد قبلاً توسط شما استفاده شده'}
+    coin = int(gift['coin'])
+    a['coin'] = int(a.get('coin', 0)) + coin
+    gift['uses'] = int(gift.get('uses', 0)) + 1
+    gift.setdefault('used_by', []).append(a['username'])
+    a.setdefault('transactions', []).append({'type': 'in', 'amount': coin, 'from': 'کد هدیه'})
+    if len(a['transactions']) > 200:
+        del a['transactions'][0:len(a['transactions']) - 200]
+    _log_event('gift_redeem', a['username'], _format_gift_code(code), '%d سکه' % coin)
+    save_state()
+    return 200, {'coin': a['coin'], 'added': coin}
+
+
 def route_admin(path, body):
     if not _admin_ok(body):
         return 403, {'error': 'bad admin key'}
@@ -855,6 +963,25 @@ def route_admin(path, body):
     if path == '/admin/police/':
         calls = list(state.get('police_calls', []))
         return 200, {'calls': list(reversed(calls))[:300]}
+    if path == '/admin/gifts/':
+        gifts = list(state.get('gift_codes', {}).values())
+        gifts.sort(key=lambda g: g.get('created_at', 0), reverse=True)
+        return 200, {'gifts': [_gift_public(g) for g in gifts]}
+    if path == '/admin/gift_create/':
+        return _admin_gift_create(body)
+    if path in ('/admin/gift_toggle/', '/admin/gift_delete/'):
+        code = _normalize_gift_code(body.get('code'))
+        gift = state.get('gift_codes', {}).get(code)
+        if gift is None:
+            return 404, {'error': 'کد پیدا نشد'}
+        if path == '/admin/gift_delete/':
+            del state['gift_codes'][code]
+            _log_event('gift_delete', ADMIN_ACTOR, _format_gift_code(code), '')
+        else:
+            gift['active'] = bool(body.get('active'))
+            _log_event('gift_toggle', ADMIN_ACTOR, _format_gift_code(code), 'فعال' if gift['active'] else 'غیرفعال')
+        save_state()
+        return 200, {'ok': True}
     target = _find_account(body.get('id') or body.get('user_id') or body.get('username'))
     if target is None:
         return 404, {'error': 'no such user'}
@@ -1528,7 +1655,7 @@ def route(path, body, a):
     if path == '/game/contact_us/':
         return 200, {}
     if path == '/game/redeem/':
-        return 400, {}
+        return _redeem_gift_code(a, body)
     if path == '/game/my_job_stats/':
         s = a.get('job_stats') or {}
         rest = int(s.get('menu', 0)) + int(s.get('cook', 0)) + int(s.get('deliver', 0)) + int(s.get('clean', 0))
