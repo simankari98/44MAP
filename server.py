@@ -926,7 +926,10 @@ def route_admin(path, body):
             return 404, {'error': 'no such server'}
         raw = body.get('usernames') or []
         if isinstance(raw, str):
-            raw = raw.replace('\n', ',').split(',')
+            # Accept English/Persian commas, semicolons, spaces and new lines as separators.
+            for sep in ('\n', '\t', ' ', ';', '،', '؛'):
+                raw = raw.replace(sep, ',')
+            raw = raw.split(',')
         names = []
         for n in raw:
             n = str(n).strip()
