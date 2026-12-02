@@ -1992,6 +1992,7 @@ def route(path, body, a):
         job = str(body.get('job') or '')
         if job in s:
             s[job] = int(s[job]) + 1
+            _log_event('job_done', a['username'], a['username'], job)
         save_state()
         return 200, {'stats': s}
     if path == '/game/finish_game/':

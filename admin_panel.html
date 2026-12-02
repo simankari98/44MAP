@@ -484,7 +484,7 @@ var KIND_FA = {
   grant_bazras:'دادن بازرسی', revoke_bazras:'گرفتن بازرسی', grant_admin:'دادن ادمین', revoke_admin:'گرفتن ادمین',
   grant_police:'دادن مجوز پلیس', revoke_police:'گرفتن مجوز پلیس',
   ban:'بن', unban:'رفع بن', give_coin:'افزودن سکه', set_coin:'تعیین سکه', set_title:'تغییر عنوان',
-  gift_create:'ساخت کد هدیه', gift_delete:'حذف کد هدیه', gift_toggle:'تغییر وضعیت کد هدیه', gift_redeem:'استفاده از کد هدیه', job_catalog:'شغل آماده', reward_reject:'رد شدن پاداش سکه', unban_all:'رفع همه بن‌ها', job_set:'تنظیم شغل', job_stat:'سابقه شغلی', clan_set_level:'تغییر سطح کلن', clan_disband:'انحلال کلن', clan_kick:'اخراج از کلن', clan_rank:'تغییر رتبه در کلن', give_all:'سکه به همه', arrest:'حبس (پلیس)', kill:'کشتن (پلیس)', hire:'گرفتن شغل', join:'ورود به لابی', leave:'خروج از لابی', salary:'دریافت حقوق', kick_player:'اخراج از لابی'
+  gift_create:'ساخت کد هدیه', gift_delete:'حذف کد هدیه', gift_toggle:'تغییر وضعیت کد هدیه', gift_redeem:'استفاده از کد هدیه', job_catalog:'شغل آماده', reward_reject:'رد شدن پاداش سکه', unban_all:'رفع همه بن‌ها', job_set:'تنظیم شغل', job_stat:'سابقه شغلی', clan_set_level:'تغییر سطح کلن', clan_disband:'انحلال کلن', clan_kick:'اخراج از کلن', clan_rank:'تغییر رتبه در کلن', give_all:'سکه به همه', arrest:'حبس (پلیس)', kill:'کشتن (پلیس)', hire:'گرفتن شغل', join:'ورود به لابی', leave:'خروج از لابی', salary:'دریافت حقوق', job_done:'انجام کار شغلی', kick_player:'اخراج از لابی'
 };
 
 function userHist(username){
@@ -614,6 +614,7 @@ function fmtLeft(sec, permanent){
 }
 function fmtUnix(t){ if (!t) return '-'; return fmtTime(new Date(t * 1000).toISOString()); }
 
+var JOB_FA = {menu:'منو', cook:'آشپزی', deliver:'پیک', clean:'نظافت', visit:'ویزیت', heal:'درمان', cash:'صندوق', policeKill:'کشتن (پلیس)', arrest:'حبس', policeReport:'گزارش پلیس', policeReportNormal:'گزارش عادی'};
 function logSentence(e){
   var k = e.kind, a = e.actor || '؟', t = e.target || '', d = e.detail || '';
   var extra = d ? ' (' + d + ')' : '';
@@ -646,6 +647,7 @@ function logSentence(e){
     case 'join': return t + ' وارد لابی ' + d + ' شد';
     case 'leave': return t + ' از لابی ' + d + ' خارج شد';
     case 'salary': return t + ' حقوق (' + d + ' سکه) دریافت کرد';
+    case 'job_done': return t + ' کار شغلی «' + (JOB_FA[d] || d) + '» را انجام داد';
     case 'kick_player': return a + ' درخواست اخراج ' + t + ' از لابی ' + d + ' را داد';
   }
   var label = KIND_FA[k] || 'رویداد';
