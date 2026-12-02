@@ -77,6 +77,35 @@ th,td{padding:10px 12px;border-bottom:1px solid var(--line);text-align:right;ver
 th{color:var(--muted);font-weight:600;background:#151a22;position:sticky;top:0;white-space:nowrap}
 tr:last-child td{border-bottom:none}
 td .actions{flex-wrap:nowrap}
+
+/* ---- phones: bigger tap targets, full-width controls, compact cards ---- */
+@media (max-width:600px){
+  .topbar{padding:10px 10px 0}
+  .topbar h1{font-size:16px}
+  .topbar-row{gap:8px}
+  .topbar-row .ghost{padding:8px 10px;min-height:38px;font-size:14px}
+  .tabs{gap:6px;padding:8px 0 10px}
+  .tabs button{padding:8px 13px;min-height:40px;font-size:14px}
+  .toolbar{padding:10px 10px 0;gap:6px}
+  .toolbar > *{flex:1 1 100%}
+  .toolbar input,.toolbar select,.toolbar button,.toolbar label{width:100%}
+  .extra{width:100%;display:grid;grid-template-columns:1fr 1fr;gap:6px}
+  .extra > *{width:100%;min-width:0;flex:none}
+  .extra input[type=date]{font-size:14px}
+  .wrap{padding:10px 10px 30px}
+  .card{padding:12px;gap:8px;border-radius:12px}
+  .card-title{font-size:15px}
+  .card-sub,.kv{font-size:13px}
+  .kv{gap:6px 12px}
+  .actions{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+  .actions button{width:100%;min-height:42px;font-size:14px;padding:8px 6px;text-align:center}
+  .actions label{grid-column:1/-1}
+  .msg{font-size:14px;line-height:1.6}
+  .pager{font-size:13px;gap:8px}
+  .pager button{min-height:42px;padding:8px 14px}
+  .toast{font-size:14px}
+  h3{font-size:13px}
+}
 </style>
 </head>
 <body>
