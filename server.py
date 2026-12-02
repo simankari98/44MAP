@@ -922,8 +922,16 @@ def route_admin(path, body):
             if filt == 'clan': return r['clan_id'] is not None
             if filt == 'job': return bool(r['job'])
             if filt == 'has_activity': return bool(r['activity'])
+            if filt == 'in_lobby': return r['lobby'] is not None
             return True
 
+        lobby_of = {}
+        for mode_key in ('freeride', 'race'):
+            for sv in state.get('servers', {}).get(mode_key, []):
+                for pl in sv.get('players', []):
+                    lobby_of[pl] = {'server_id': sv.get('id'), 'name': sv.get('name', '')}
+        for r in rows:
+            r['lobby'] = lobby_of.get(r['username'])
         rows = [r for r in rows if keep(r)]
         if srt == 'last_seen':
             rows.sort(key=lambda r: r['last_seen'], reverse=True)
@@ -1069,8 +1077,22 @@ def route_admin(path, body):
             for s in state.setdefault('servers', {}).setdefault(mode_key, []):
                 rows.append({'id': s.get('id'), 'mode': s.get('mode'), 'name': s.get('name', ''), 'ip': s.get('ip', ''),
                              'players': s.get('players_joined', 0), 'max': s.get('max_players_start', MAX_PLAYERS),
-                             'state': s.get('state', ''), 'hidden': _is_hidden(s), 'allowed': s.get('allowed', []), 'updated_at': s.get('updated_at', 0)})
+                             'state': s.get('state', ''), 'hidden': _is_hidden(s), 'allowed': s.get('allowed', []), 'updated_at': s.get('updated_at', 0),
+                             'player_list': s.get('players', []), 'kick_queue': s.get('kick_queue', [])})
         return 200, {'servers': rows}
+    if path == '/admin/kick_player/':
+        server = _find_server(body.get('server_id'))
+        if server is None:
+            return 404, {'error': 'no such server'}
+        un = str(body.get('username') or '').strip()
+        if not un:
+            return 400, {'error': 'username is empty'}
+        queue = server.setdefault('kick_queue', [])
+        if un not in queue:
+            queue.append(un)
+        _log_event('kick_player', ADMIN_ACTOR, un, 'لابی ' + str(server.get('name', '')) + ' (id=' + str(server.get('id')) + ')')
+        save_state()
+        return 200, {'ok': True, 'kick_queue': queue}
     if path == '/admin/police/':
         calls = list(state.get('police_calls', []))
         return 200, {'calls': list(reversed(calls))[:300]}
@@ -1152,6 +1174,8 @@ def route_admin(path, body):
             'logs': list(reversed(logs))[:200],
             'chats': chats[:500],
             'transactions': list(reversed(acct.get('transactions', [])))[:200],
+            'lobby': next(({'server_id': sv.get('id'), 'name': sv.get('name', '')} for mode_key in ('freeride', 'race')
+                           for sv in state.get('servers', {}).get(mode_key, []) if un in sv.get('players', [])), None),
         }
     if path in ('/admin/jobs_catalog/', '/admin/job_catalog_save/', '/admin/job_catalog_delete/'):
         catalog = state.setdefault('job_catalog', [])
@@ -2102,8 +2126,13 @@ def route(path, body, a):
         server['map_id'] = int(body.get('map_id') or 0)
         server['bot_count'] = max(0, int(body.get('bot_count') or 0))
         server['updated_at'] = now
+        if isinstance(body.get('players'), list):
+            server['players'] = [str(p)[:64] for p in body['players'][:64] if p]
+        acked = body.get('acked_kicks')
+        if isinstance(acked, list) and acked:
+            server['kick_queue'] = [u for u in server.get('kick_queue', []) if u not in acked]
         save_state()
-        return 200, {'ok': True}
+        return 200, {'ok': True, 'kick': list(server.get('kick_queue', []))}
     if path == '/game/start_game/':
         count = min(MAX_PLAYERS, max(1, int(body.get('player_count') or 1)))
         game_id = random.SystemRandom().randrange(1, 2_147_483_647)

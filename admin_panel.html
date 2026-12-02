@@ -315,10 +315,11 @@ function userCard(u){
     '<div class="card-head"><div class="card-title">' + esc(u.handle) + ' <small>(' + esc(u.username) + ')</small></div>' + tags + '</div>' +
     '<div class="kv"><span>سکه: <b class="coin">' + money(u.coin) + '</b></span><span>جام: <b>' + money(u.cup) + '</b></span><span>عنوان: <b style="color:#' + esc(u.title_color || 'FFFFFF') + '">' + esc(u.title || '-') + '</b></span></div>' +
     (u.activity ? '<div class="card-sub">' + esc(activityLabel()) + ': ' + esc(fmtTime(u.activity)) + '</div>' : '') +
+    (u.lobby ? '<div class="card-sub">در لابی: <b>' + esc(u.lobby.name) + '</b> <button class="b" onclick="kickLobby(' + u.lobby.server_id + ',\'' + esc(u.username) + '\')">اخراج از لابی</button></div>' : '') +
     userActions(u) + '</div>';
 }
 
-var FILTER_OPTS = [['all','همه کاربران'],['online','آنلاین (داخل سرور)'],['left_recently','رفتند (۲۴ ساعت اخیر)'],['banned','بن‌شده'],['jailed','در زندان'],['police','دارای مجوز پلیس'],['inspector','بازرس'],['admin','ادمین'],['stealth','مخفی'],['clan','عضو کلن'],['job','دارای شغل'],['has_activity','دارای فعالیت پلیس']];
+var FILTER_OPTS = [['all','همه کاربران'],['online','آنلاین (داخل سرور)'],['left_recently','رفتند (۲۴ ساعت اخیر)'],['banned','بن‌شده'],['jailed','در زندان'],['police','دارای مجوز پلیس'],['inspector','بازرس'],['admin','ادمین'],['stealth','مخفی'],['clan','عضو کلن'],['job','دارای شغل'],['has_activity','دارای فعالیت پلیس'],['in_lobby','داخل لابی (بازی)']];
 var SORT_OPTS = [['newest','جدیدترین کاربران'],['last_seen','آخرین ورود به سرور'],['name','نام (الفبا)'],['last_killer','آخرین کسی که کشت'],['last_arrester','آخرین کسی که حبس کرد'],['last_victim','آخرین کشته‌شده'],['last_arrested','آخرین حبس‌شده'],['last_banned','آخرین بن‌شده']];
 
 function renderUserControls(){
@@ -368,11 +369,12 @@ async function renderServers(){
   var list = CACHE.servers.filter(function(x){ return !s || String(x.name || '').toLowerCase().includes(s); });
   var rows = list.map(function(x){
     var allowed = (x.allowed && x.allowed.length) ? x.allowed.join('، ') : 'همه';
-    var actions = '<button onclick="renameServer(' + x.id + ')">تغییر اسم</button>' +
+    var actions = '<button onclick="kickFromServer(' + x.id + ')">اخراج بازیکن</button>' +
+      '<button onclick="renameServer(' + x.id + ')">تغییر اسم</button>' +
       '<button onclick="accessServer(' + x.id + ')">افراد مجاز</button>' +
       (x.hidden ? '<button class="g" onclick="hideServer(' + x.id + ',false)">نمایش</button>' : '<button class="b" onclick="hideServer(' + x.id + ',true)">پنهان کن</button>');
     return {
-      cells: [esc(x.id), esc(x.mode), esc(x.name), esc(x.players + ' / ' + x.max), esc(x.state),
+      cells: [esc(x.id), esc(x.mode), esc(x.name), esc(x.players + ' / ' + x.max) + (x.player_list && x.player_list.length ? '<div class="card-sub">' + esc(x.player_list.join('، ')) + '</div>' : ''), esc(x.state),
               '<span class="tag ' + (x.hidden ? 'bad' : 'on') + '">' + (x.hidden ? 'پنهان' : 'نمایش') + '</span>',
               esc(allowed), '<div class="actions">' + actions + '</div>'],
       card: '<div class="card"><div class="card-head"><div class="card-title">' + esc(x.name) + ' <small>#' + esc(x.id) + ' · ' + esc(x.mode) + '</small></div>' +
@@ -472,6 +474,18 @@ async function giveAll(){
   var n = parseInt(v || '0', 10);
   var j = await api('/admin/give_all/', {amount: n});
   toast(j.ok ? 'به همه داده شد' : ('خطا: ' + (j.error || 'نامشخص'))); refresh();
+}
+
+async function kickFromServer(id){
+  var un = prompt('نام کاربری بازیکن برای اخراج؟'); if (!un || !un.trim()) return;
+  var j = await api('/admin/kick_player/', {server_id: id, username: un.trim()});
+  toast(j.error ? ('خطا: ' + j.error) : 'درخواست اخراج ثبت شد. بازی باید آن را اجرا کند.'); renderTab();
+}
+
+async function kickLobby(serverId, username){
+  if (!confirm(username + ' از این لابی اخراج شود؟')) return;
+  var j = await api('/admin/kick_player/', {server_id: serverId, username: username});
+  toast(j.error ? ('خطا: ' + j.error) : 'درخواست اخراج ثبت شد. بازی باید آن را اجرا کند.'); refresh();
 }
 
 async function renameServer(id){
@@ -693,12 +707,14 @@ async function renderInspect(){
   var j = await api('/admin/inspect/', {username: INSPECT_USER});
   if (j.error) { show(['-'], [], 'خطا: ' + j.error); return; }
   var u = j.user;
+  u.lobby = j.lobby;
   var jobs = Object.keys(u.job_stats || {}).map(function(k){ return k + ': ' + (u.job_stats[k] || 0); }).join('، ') || '-';
   var summary = '<div class="card"><div class="card-head"><div class="card-title">' + esc(u.handle) + ' <small>(' + esc(u.username) + ')</small></div>' +
     (u.ban_time > 0 ? '<span class="tag bad">بن: ' + esc(fmtLeft(u.ban_time, u.ban_permanent)) + '</span>' : '') + '</div>' +
     '<div class="kv"><span>سکه: <b class="coin">' + money(u.coin) + '</b></span><span>جام: <b>' + money(u.cup) + '</b></span><span>عنوان: <b>' + esc(u.title || '-') + '</b></span><span>کلن: <b>' + esc(u.clan ? u.clan.name : '-') + '</b></span></div>' +
     '<div class="kv"><span>بن توسط: <b>' + esc(u.ban_by || '-') + '</b></span><span>دلیل: <b>' + esc(u.ban_reason || '-') + '</b></span><span>از: <b>' + esc(fmtUnix(u.ban_since)) + '</b></span></div>' +
     '<div class="card-sub">سابقه شغلی: ' + esc(jobs) + '</div>' +
+    (u.lobby ? '<div class="card-sub">در لابی: <b>' + esc(u.lobby.name) + '</b> <button class="b" onclick="kickLobby(' + u.lobby.server_id + ',\'' + esc(u.username) + '\')">اخراج از لابی</button></div>' : '<div class="card-sub">در هیچ لابی‌ای نیست (یا بازی ثبت نکرده)</div>') +
     '<div class="actions"><button class="b" onclick="ban(' + u.id + ')">بن</button>' + (u.ban_time > 0 ? '<button onclick="unban(' + u.id + ')">رفع بن</button>' : '') +
     '<button onclick="jobStat(' + u.id + ')">افزودن سابقه شغلی</button></div>' + jobPickerHtml(u.id, catalogJobs) + '</div>';
   var txs = (j.transactions || []).map(function(t){
