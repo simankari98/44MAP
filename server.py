@@ -659,8 +659,13 @@ def admin_users():
             'ban_permanent': _ban_left(acct) >= PERMANENT_BAN_SECONDS - 60,
             'ban_by': acct.get('ban_by', ''),
             'police_license': bool(acct.get('police_license')),
+            'online': int(acct.get('presence_updated_at', 0) or 0) >= int(time.time()) - 150,
+            'last_seen': int(acct.get('presence_updated_at', 0) or 0),
+            'in_prison': int(acct.get('jail_time') or 0) > 0 or bool(acct.get('in_prison')),
+            'clan_id': acct.get('clan_id'),
+            'job': str(acct.get('title') or ''),
+            'ban_since': int(acct.get('ban_since') or 0),
             'hide_leaderboard': bool(acct.get('hide_leaderboard')),
-            'online': False,
         })
     out.sort(key=lambda r: r['coin'], reverse=True)
     return out
@@ -883,17 +888,57 @@ def route_admin(path, body):
     if not _admin_ok(body):
         return 403, {'error': 'bad admin key'}
     if path == '/admin/users/':
-        users = admin_users()
+        now = int(time.time())
+        rows = admin_users()
         q_text = str(body.get('q') or '').strip().lower()
-        if q_text:
-            users = [u for u in users if q_text in str(u.get('handle') or '').lower()
-                     or q_text in str(u.get('username') or '').lower() or q_text == str(u.get('id'))]
+        filt = str(body.get('filter') or 'all')
+        srt = str(body.get('sort') or 'newest')
+        # Last time each person did a police action (as actor) or was the target of one.
+        act_map = {'last_killer': ('kill', 'actor'), 'last_arrester': ('arrest', 'actor'),
+                   'last_victim': ('kill', 'target'), 'last_arrested': ('arrest', 'target')}
+        last_t = {}
+        if srt in act_map:
+            kind, field = act_map[srt]
+            for e in reversed(state.get('admin_log', [])):
+                if e.get('kind') == kind and e.get(field) and e.get(field) not in last_t:
+                    last_t[e.get(field)] = e.get('time', '')
+        for r in rows:
+            if srt == 'last_banned':
+                r['activity'] = time.strftime('%Y-%m-%dT%H:%M:%S', time.gmtime(r['ban_since'])) if r['ban_since'] else ''
+            else:
+                r['activity'] = last_t.get(r['username'], '')
+
+        def keep(r):
+            if q_text and q_text not in str(r.get('handle') or '').lower() and q_text not in str(r.get('username') or '').lower() and q_text != str(r.get('id')):
+                return False
+            if filt == 'online': return r['online']
+            if filt == 'left_recently': return (not r['online']) and r['last_seen'] > 0 and now - r['last_seen'] < 86400
+            if filt == 'banned': return r['ban_time'] > 0
+            if filt == 'jailed': return r['in_prison']
+            if filt == 'police': return r['police_license']
+            if filt == 'inspector': return r['bazras']
+            if filt == 'admin': return r['free_admin']
+            if filt == 'stealth': return r['stealth']
+            if filt == 'clan': return r['clan_id'] is not None
+            if filt == 'job': return bool(r['job'])
+            if filt == 'has_activity': return bool(r['activity'])
+            return True
+
+        rows = [r for r in rows if keep(r)]
+        if srt == 'last_seen':
+            rows.sort(key=lambda r: r['last_seen'], reverse=True)
+        elif srt == 'name':
+            rows.sort(key=lambda r: str(r.get('handle') or '').lower())
+        elif srt in act_map or srt == 'last_banned':
+            rows.sort(key=lambda r: r['activity'], reverse=True)
+        else:
+            rows.sort(key=lambda r: int(r.get('id') or 0), reverse=True)
         try:
             offset = max(0, int(body.get('offset') or 0))
             limit = max(1, min(500, int(body.get('limit') or 100)))
         except (TypeError, ValueError):
             offset, limit = 0, 100
-        return 200, {'users': users[offset:offset + limit], 'total': len(users)}
+        return 200, {'users': rows[offset:offset + limit], 'total': len(rows)}
     if path == '/admin/give_all/':
         # One request for every account (the panel used to send one request per user).
         try:

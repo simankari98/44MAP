@@ -133,6 +133,8 @@ td .actions{flex-wrap:nowrap}
 var KEY = '';
 var USERS = [];
 var USERS_TOTAL = 0;
+var UFILTER = 'all';
+var USORT = 'newest';
 var USERS_PAGE = 0;
 var USERS_LIMIT = 100;
 var SEARCH_TIMER = null;
@@ -210,7 +212,9 @@ function start(){
 }
 
 async function refresh(){
-  var j = await api('/admin/users/', {q: q(), offset: USERS_PAGE * USERS_LIMIT, limit: USERS_LIMIT});
+  var body = {q: q(), offset: USERS_PAGE * USERS_LIMIT, limit: USERS_LIMIT};
+  if (TAB === 'users') { body.filter = UFILTER; body.sort = USORT; }
+  var j = await api('/admin/users/', body);
   USERS = j.users || [];
   USERS_TOTAL = j.total || 0;
   document.getElementById('stat').textContent = USERS_TOTAL + ' کاربر';
@@ -242,6 +246,7 @@ function renderPager(){
 
 function tab(t){
   TAB = t;
+  setExtra('');
   document.querySelectorAll('#tabs button').forEach(function(b){ b.classList.toggle('on', b.dataset.tab === t); });
   document.getElementById('roomBox').style.display = t === 'chat' ? 'block' : 'none';
   document.getElementById('giveAllBtn').style.display = t === 'users' ? 'inline-block' : 'none';
@@ -294,8 +299,14 @@ function userActions(u){
     '</div>';
 }
 
+function activityLabel(){
+  var o = SORT_OPTS.filter(function(x){ return x[0] === USORT; })[0];
+  return o ? o[1] : '';
+}
+
 function userCard(u){
-  var tags = (u.bazras ? '<span class="tag on">بازرسی</span> ' : '') +
+  var tags = (u.online ? '<span class="tag on">آنلاین</span> ' : '') +
+             (u.bazras ? '<span class="tag on">بازرسی</span> ' : '') +
              (u.free_admin ? '<span class="tag on">ادمین</span> ' : '') +
              (u.police_license ? '<span class="tag warn">مجوز پلیس</span> ' : '') +
              (u.hide_leaderboard ? '<span class="tag warn">خارج از لیدربورد</span> ' : '') +
@@ -303,10 +314,24 @@ function userCard(u){
   return '<div class="card">' +
     '<div class="card-head"><div class="card-title">' + esc(u.handle) + ' <small>(' + esc(u.username) + ')</small></div>' + tags + '</div>' +
     '<div class="kv"><span>سکه: <b class="coin">' + money(u.coin) + '</b></span><span>جام: <b>' + money(u.cup) + '</b></span><span>عنوان: <b style="color:#' + esc(u.title_color || 'FFFFFF') + '">' + esc(u.title || '-') + '</b></span></div>' +
+    (u.activity ? '<div class="card-sub">' + esc(activityLabel()) + ': ' + esc(fmtTime(u.activity)) + '</div>' : '') +
     userActions(u) + '</div>';
 }
 
+var FILTER_OPTS = [['all','همه کاربران'],['online','آنلاین (داخل سرور)'],['left_recently','رفتند (۲۴ ساعت اخیر)'],['banned','بن‌شده'],['jailed','در زندان'],['police','دارای مجوز پلیس'],['inspector','بازرس'],['admin','ادمین'],['stealth','مخفی'],['clan','عضو کلن'],['job','دارای شغل'],['has_activity','دارای فعالیت پلیس']];
+var SORT_OPTS = [['newest','جدیدترین کاربران'],['last_seen','آخرین ورود به سرور'],['name','نام (الفبا)'],['last_killer','آخرین کسی که کشت'],['last_arrester','آخرین کسی که حبس کرد'],['last_victim','آخرین کشته‌شده'],['last_arrested','آخرین حبس‌شده'],['last_banned','آخرین بن‌شده']];
+
+function renderUserControls(){
+  var fo = FILTER_OPTS.map(function(o){ return '<option value="' + o[0] + '">' + o[1] + '</option>'; }).join('');
+  var so = SORT_OPTS.map(function(o){ return '<option value="' + o[0] + '">' + o[1] + '</option>'; }).join('');
+  setExtra('<select id="ufilter" onchange="UFILTER=this.value;USERS_PAGE=0;refresh()">' + fo + '</select>' +
+           '<select id="usort" onchange="USORT=this.value;USERS_PAGE=0;refresh()">' + so + '</select>');
+  document.getElementById('ufilter').value = UFILTER;
+  document.getElementById('usort').value = USORT;
+}
+
 function renderUsers(){
+  renderUserControls();
   var s = q();
   var rows = USERS.filter(function(u){ return !s || String(u.handle || '').toLowerCase().includes(s) || String(u.username || '').toLowerCase().includes(s); })
     .map(function(u){
