@@ -100,7 +100,7 @@ td .actions{flex-wrap:nowrap}
   </div>
 
   <div class="toolbar" id="toolbar">
-    <input id="search" placeholder="جستجو: نام یا شناسه" oninput="renderTab()">
+    <input id="search" placeholder="جستجو: نام یا شناسه" oninput="onSearch()">
     <input id="roomBox" placeholder="اتاق چت (پیش‌فرض PublicChat)" value="PublicChat" style="display:none" oninput="renderTab()">
     <button class="g" id="giveAllBtn" onclick="giveAll()">سکه به همه</button>
     <button class="g" id="giftNewBtn" onclick="giftCreate()" style="display:none">ساخت کد هدیه</button>
@@ -111,6 +111,7 @@ td .actions{flex-wrap:nowrap}
   <div class="wrap">
     <div class="card-list" id="cards"></div>
     <div class="table-wrap"><table><thead id="thead"></thead><tbody id="tbody"></tbody></table></div>
+    <div class="pager" id="pager" style="display:none"></div>
   </div>
 </div>
 
@@ -119,6 +120,10 @@ td .actions{flex-wrap:nowrap}
 <script>
 var KEY = '';
 var USERS = [];
+var USERS_TOTAL = 0;
+var USERS_PAGE = 0;
+var USERS_LIMIT = 100;
+var SEARCH_TIMER = null;
 var TAB = 'users';
 var CACHE = {};
 
@@ -181,10 +186,34 @@ function start(){
 }
 
 async function refresh(){
-  var j = await api('/admin/users/');
+  var j = await api('/admin/users/', {q: q(), offset: USERS_PAGE * USERS_LIMIT, limit: USERS_LIMIT});
   USERS = j.users || [];
-  document.getElementById('stat').textContent = USERS.length + ' کاربر';
+  USERS_TOTAL = j.total || 0;
+  document.getElementById('stat').textContent = USERS_TOTAL + ' کاربر';
   renderTab();
+}
+
+// Search runs on the server, so only the matching page is loaded (with a short delay while typing).
+function onSearch(){
+  if (TAB !== 'users' && TAB !== 'police') return renderTab();
+  clearTimeout(SEARCH_TIMER);
+  SEARCH_TIMER = setTimeout(function(){ USERS_PAGE = 0; refresh(); }, 300);
+}
+
+function goPage(delta){
+  var pages = Math.max(1, Math.ceil(USERS_TOTAL / USERS_LIMIT));
+  USERS_PAGE = Math.min(pages - 1, Math.max(0, USERS_PAGE + delta));
+  refresh();
+}
+
+function renderPager(){
+  var el = document.getElementById('pager');
+  if (TAB !== 'users' && TAB !== 'police') { el.style.display = 'none'; return; }
+  var pages = Math.max(1, Math.ceil(USERS_TOTAL / USERS_LIMIT));
+  el.style.display = 'flex';
+  el.innerHTML = '<button class="ghost" onclick="goPage(-1)"' + (USERS_PAGE <= 0 ? ' disabled' : '') + '>قبلی</button>' +
+    '<span>صفحه ' + (USERS_PAGE + 1) + ' از ' + pages + ' (' + money(USERS_TOTAL) + ' کاربر)</span>' +
+    '<button class="ghost" onclick="goPage(1)"' + (USERS_PAGE + 1 >= pages ? ' disabled' : '') + '>بعدی</button>';
 }
 
 function tab(t){
@@ -208,6 +237,7 @@ function show(columns, rows, emptyText){
 }
 
 function renderTab(){
+  renderPager();
   if (TAB === 'users') return renderUsers();
   if (TAB === 'police') return renderPolice();
   if (TAB === 'servers') return renderServers();
@@ -393,8 +423,8 @@ async function unban(id){ await api('/admin/unban/', {id:id}); toast('رفع ب�
 async function giveAll(){
   var v = prompt('به همه چند سکه؟', '10000'); if (v === null) return;
   var n = parseInt(v || '0', 10);
-  for (var i = 0; i < USERS.length; i++) { await api('/admin/give_coin/', {id: USERS[i].id, amount: n}); }
-  toast('به همه داده شد'); refresh();
+  var j = await api('/admin/give_all/', {amount: n});
+  toast(j.ok ? 'به همه داده شد' : ('خطا: ' + (j.error || 'نامشخص'))); refresh();
 }
 
 async function renameServer(id){

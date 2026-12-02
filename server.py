@@ -750,6 +750,11 @@ def _format_gift_code(code):
     return '-'.join(code[i:i + 4] for i in range(0, len(code), 4))
 
 
+def _gift_display(g):
+    # Custom codes are shown exactly as the admin typed them; random ones are grouped by 4.
+    return g['code'] if g.get('custom') else _format_gift_code(g['code'])
+
+
 def _gift_status(g, now=None):
     now = now or time.time()
     if not g.get('active', True):
@@ -763,7 +768,7 @@ def _gift_status(g, now=None):
 
 def _gift_public(g):
     return {
-        'code': g['code'], 'display_code': _format_gift_code(g['code']),
+        'code': g['code'], 'display_code': _gift_display(g),
         'coin': g['coin'], 'max_uses': g['max_uses'], 'uses': g.get('uses', 0),
         'used_by': list(g.get('used_by', [])), 'expires_at': g.get('expires_at', 0),
         'created_at': g.get('created_at', 0), 'note': g.get('note', ''),
@@ -794,9 +799,11 @@ def _admin_gift_create(body):
         if hours <= 0 or hours > 24 * 365 * 10:
             return 400, {'error': 'مدت انقضا نامعتبر است'}
         expires_at = int(time.time() + hours * 3600)
-    code = _normalize_gift_code(body.get('code'))
-    if body.get('code') and not re.fullmatch(r'[A-Z0-9]{4,32}', code):
-        return 400, {'error': 'کد دلخواه باید بین ۴ تا ۳۲ حرف انگلیسی یا عدد باشد'}
+    raw_code = str(body.get('code') or '').strip()
+    custom = bool(raw_code)
+    code = re.sub(r'[\s-]', '', raw_code).upper()
+    if custom and not re.fullmatch(r'[A-Z0-9]{1,32}', code):
+        return 400, {'error': 'کد دلخواه فقط حروف انگلیسی و عدد است (حداکثر ۳۲ کاراکتر، بدون حروف فارسی)'}
     gifts = state.setdefault('gift_codes', {})
     if code and code in gifts:
         return 409, {'error': 'این کد قبلاً ساخته شده'}
@@ -809,12 +816,12 @@ def _admin_gift_create(body):
         if not code:
             return 500, {'error': 'ساخت کد ناموفق بود، دوباره تلاش کنید'}
     gift = {
-        'code': code, 'coin': coin, 'max_uses': max_uses, 'uses': 0, 'used_by': [],
+        'code': code, 'custom': custom, 'coin': coin, 'max_uses': max_uses, 'uses': 0, 'used_by': [],
         'expires_at': expires_at, 'note': str(body.get('note') or '')[:100],
         'created_at': int(time.time()), 'active': True,
     }
     gifts[code] = gift
-    _log_event('gift_create', ADMIN_ACTOR, _format_gift_code(code), '%d سکه، %d بار' % (coin, max_uses))
+    _log_event('gift_create', ADMIN_ACTOR, _gift_display(gift), '%d سکه، %d بار' % (coin, max_uses))
     save_state()
     return 200, {'ok': True, 'gift': _gift_public(gift)}
 
@@ -838,7 +845,7 @@ def _redeem_gift_code(a, body):
     a.setdefault('transactions', []).append({'type': 'in', 'amount': coin, 'from': 'کد هدیه'})
     if len(a['transactions']) > 200:
         del a['transactions'][0:len(a['transactions']) - 200]
-    _log_event('gift_redeem', a['username'], _format_gift_code(code), '%d سکه' % coin)
+    _log_event('gift_redeem', a['username'], _gift_display(gift), '%d سکه' % coin)
     save_state()
     return 200, {'coin': a['coin'], 'added': coin}
 
@@ -847,25 +854,44 @@ def route_admin(path, body):
     if not _admin_ok(body):
         return 403, {'error': 'bad admin key'}
     if path == '/admin/users/':
-        return 200, {'users': admin_users()}
+        users = admin_users()
+        q_text = str(body.get('q') or '').strip().lower()
+        if q_text:
+            users = [u for u in users if q_text in str(u.get('handle') or '').lower()
+                     or q_text in str(u.get('username') or '').lower() or q_text == str(u.get('id'))]
+        try:
+            offset = max(0, int(body.get('offset') or 0))
+            limit = max(1, min(500, int(body.get('limit') or 100)))
+        except (TypeError, ValueError):
+            offset, limit = 0, 100
+        return 200, {'users': users[offset:offset + limit], 'total': len(users)}
+    if path == '/admin/give_all/':
+        # One request for every account (the panel used to send one request per user).
+        try:
+            amount = int(body.get('amount') or 0)
+        except (TypeError, ValueError):
+            return 400, {'error': 'amount must be a whole number'}
+        for acct in state.get('accounts', {}).values():
+            acct['coin'] = int(acct.get('coin', 0)) + amount
+        _log_event('give_all', ADMIN_ACTOR, 'همه کاربران', amount)
+        save_state()
+        return 200, {'ok': True, 'users': len(state.get('accounts', {}))}
     if path == '/admin/restore_chat_bans/':
         # Lifts bans that the old automatic chat moderation created (logged as kind 'chat_ban').
         names = {str(e.get('target')) for e in state.get('admin_log', []) if e.get('kind') == 'chat_ban'}
         restored = 0
-        with _lock:
-            for acct in state.get('accounts', {}).values():
-                if acct.get('username') in names and int(acct.get('ban_time', 0) or 0) > 0:
-                    _apply_ban(acct, 0)
-                    acct['chat_strikes'] = 0
-                    acct['chat_spam'] = 0
-                    _log_event('unban', 'system', acct['username'], 'بازگردانی بن چت')
-                    restored += 1
+        for acct in state.get('accounts', {}).values():
+            if acct.get('username') in names and int(acct.get('ban_time', 0) or 0) > 0:
+                _apply_ban(acct, 0)
+                acct['chat_strikes'] = 0
+                acct['chat_spam'] = 0
+                _log_event('unban', 'system', acct['username'], 'بازگردانی بن چت')
+                restored += 1
         save_state()
         return 200, {'restored': restored, 'candidates': len(names)}
     if path == '/admin/export/':
         # Admin export: whole state as JSON text (the panel saves it as a file).
-        with _lock:
-            text = json.dumps(state, ensure_ascii=False)
+        text = json.dumps(state, ensure_ascii=False)
         return 200, {'state_json': text}
     if path == '/admin/import/':
         # Admin import: replace the whole state with an exported JSON file.
@@ -878,16 +904,14 @@ def route_admin(path, body):
             return 400, {'error': 'invalid json'}
         if not isinstance(new_state, dict):
             return 400, {'error': 'state must be an object'}
-        with _lock:
-            state.clear()
-            state.update(new_state)
+        state.clear()
+        state.update(new_state)
         save_state()
         return 200, {'ok': True, 'keys': len(new_state)}
     if path == '/admin/snapshot/':
         # Full state for the standby mirror. Serialized once, as text, so no
         # second in-memory copy of the whole state is made.
-        with _lock:
-            text = json.dumps(state)
+        text = json.dumps(state)
         return 200, {'state_json': text}
     if path == '/admin/logs/':
         kinds = body.get('kinds') or []
@@ -979,10 +1003,10 @@ def route_admin(path, body):
             return 404, {'error': 'کد پیدا نشد'}
         if path == '/admin/gift_delete/':
             del state['gift_codes'][code]
-            _log_event('gift_delete', ADMIN_ACTOR, _format_gift_code(code), '')
+            _log_event('gift_delete', ADMIN_ACTOR, _gift_display(gift), '')
         else:
             gift['active'] = bool(body.get('active'))
-            _log_event('gift_toggle', ADMIN_ACTOR, _format_gift_code(code), 'فعال' if gift['active'] else 'غیرفعال')
+            _log_event('gift_toggle', ADMIN_ACTOR, _gift_display(gift), 'فعال' if gift['active'] else 'غیرفعال')
         save_state()
         return 200, {'ok': True}
     target = _find_account(body.get('id') or body.get('user_id') or body.get('username'))
