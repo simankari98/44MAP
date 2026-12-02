@@ -703,6 +703,9 @@ def _ban_left(acct, now=None):
     return int(acct.get('ban_time') or 0)
 
 
+POLICE_REPORT_MAX_JAIL = 600
+
+
 def _apply_jail(acct, seconds):
     now = int(time.time())
     seconds = max(0, int(seconds))
@@ -2470,10 +2473,11 @@ def route(path, body, a):
                 return 403, {'error': 'inspector or police only'}
             guilty_id = body.get('arrest_id') or body.get('police_call_id')
             target = _find_account(guilty_id)
-            if target and int(body.get('ban_time') or 0) > 0:
-                _apply_ban(target, int(body.get('ban_time') or 0), (a or {}).get('username', 'پلیس'), 'گزارش پلیس')
-                _apply_jail(target, int(body.get('jail_time') or 0))
-                _log_event('ban', (a or {}).get('username', 'پلیس'), target['username'], 'گزارش پلیس: ' + str(target['ban_time'] // 3600) + ' ساعت')
+            # Police reports only send jail time; bans are never applied from here. Jail is capped at 10 minutes.
+            jail = min(max(0, int(body.get('jail_time') or 0)), POLICE_REPORT_MAX_JAIL)
+            if target and jail > 0:
+                _apply_jail(target, jail)
+                _log_event('arrest', (a or {}).get('username', 'پلیس'), target['username'], 'گزارش پلیس: حبس ' + str(jail) + ' ثانیه')
                 save_state()
                 return 200, {'job_done': True}
             return 200, {'job_done': False}
