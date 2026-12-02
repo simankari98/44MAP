@@ -145,7 +145,19 @@ function toast(m){
 }
 function esc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
 function money(n){ return Number(n || 0).toLocaleString('en-US'); }
-function fmtTime(t){ return String(t || '').replace('T', ' ').slice(0, 19); }
+function tehran(t){
+  if (!t) return {date: '-', time: '-'};
+  var s = String(t);
+  if (!/(Z|[+-]\d\d:?\d\d)$/i.test(s)) s = s.replace(' ', 'T') + 'Z';
+  var d = new Date(s);
+  if (isNaN(d)) return {date: '-', time: '-'};
+  var parts = {};
+  new Intl.DateTimeFormat('en-GB', {timeZone: 'Asia/Tehran', year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23'}).formatToParts(d)
+    .forEach(function(x){ parts[x.type] = x.value; });
+  return {date: parts.year + '/' + parts.month + '/' + parts.day, time: parts.hour + ':' + parts.minute + ':' + parts.second};
+}
+function fmtTime(t){ var x = tehran(t); return x.date + ' ' + x.time; }
 function q(){ return document.getElementById('search').value.trim().toLowerCase(); }
 
 function saveKey(){
@@ -349,15 +361,8 @@ async function renderServers(){
 async function renderBans(){
   var f = document.getElementById('search').value.trim();
   var j = await api('/admin/logs/', {kinds:['ban','unban'], user: f, limit: 300});
-  var rows = (j.logs || []).map(function(e){
-    return {
-      cells: [esc(fmtTime(e.time)), esc(e.actor), esc(e.target), esc(KIND_FA[e.kind] || e.kind), esc(e.detail)],
-      card: '<div class="card"><div class="card-head"><div class="card-title">' + esc(e.target) + '</div><span class="tag ' + (e.kind === 'ban' ? 'bad' : 'on') + '">' + esc(KIND_FA[e.kind] || e.kind) + '</span></div>' +
-            '<div class="kv"><span>توسط: <b>' + esc(e.actor) + '</b></span><span>' + esc(fmtTime(e.time)) + '</span></div>' +
-            (e.detail ? '<div class="card-sub">' + esc(e.detail) + '</div>' : '') + '</div>'
-    };
-  });
-  show(['زمان (UTC)','توسط','کاربر','عمل','جزئیات'], rows, 'سابقه‌ای نیست');
+  var rows = (j.logs || []).map(logRow);
+  show(['تاریخ (تهران)','ساعت (تهران)','رویداد'], rows, 'سابقه‌ای نیست');
 }
 
 // Chat messages are stored as text, or as a JSON object for some messages. Show the text only.
@@ -385,7 +390,7 @@ async function renderChat(){
             '<div class="msg">' + esc(text) + '</div></div>'
     };
   });
-  show(['زمان (UTC)','اتاق','نام نمایشی','کاربری','پیام'], rows, 'پیامی پیدا نشد (هر اتاق فقط ۱۰۰۰ پیام آخر را نگه می‌دارد)');
+  show(['زمان (تهران)','اتاق','نام نمایشی','کاربری','پیام'], rows, 'پیامی پیدا نشد (هر اتاق فقط ۱۰۰۰ پیام آخر را نگه می‌دارد)');
 }
 
 async function renderCalls(){
@@ -401,7 +406,7 @@ async function renderCalls(){
             '<div class="card-sub">' + esc(fmtTime(x.created_at)) + (x.location ? ' · ' + esc(x.location) : '') + '</div></div>'
     };
   });
-  show(['زمان (UTC)','تماس‌گیرنده','متهم','جرم','مکان','وضعیت'], rows, 'تماسی ثبت نشده');
+  show(['زمان (تهران)','تماس‌گیرنده','متهم','جرم','مکان','وضعیت'], rows, 'تماسی ثبت نشده');
 }
 
 var KIND_FA = {
@@ -525,7 +530,48 @@ function fmtLeft(sec, permanent){
   var d = Math.floor(sec / 86400), h = Math.floor((sec % 86400) / 3600), m = Math.floor((sec % 3600) / 60);
   return (d ? d + ' روز ' : '') + (h ? h + ' ساعت ' : '') + m + ' دقیقه';
 }
-function fmtUnix(t){ if (!t) return '-'; return new Date(t * 1000).toISOString().slice(0, 19).replace('T', ' '); }
+function fmtUnix(t){ if (!t) return '-'; return fmtTime(new Date(t * 1000).toISOString()); }
+
+function logSentence(e){
+  var k = e.kind, a = e.actor || '؟', t = e.target || '', d = e.detail || '';
+  var extra = d ? ' (' + d + ')' : '';
+  switch (k) {
+    case 'ban': return a + ' ' + t + ' را به مدت ' + d + ' بن کرد';
+    case 'unban': return a + ' بن ' + t + ' را برداشت';
+    case 'arrest': return t + ' توسط ' + a + ' به زندان رفت' + extra;
+    case 'kill': return t + ' توسط ' + a + ' کشته شد' + extra;
+    case 'give_coin': return a + ' ' + d + ' سکه به ' + t + ' داد';
+    case 'give_all': return a + ' به همه کاربران ' + d + ' سکه داد';
+    case 'set_coin': return a + ' سکه ' + t + ' را ' + d + ' کرد';
+    case 'set_cup': return a + ' جام ' + t + ' را ' + d + ' کرد';
+    case 'set_title': return a + ' عنوان ' + t + ' را به «' + d + '» تغییر داد';
+    case 'job_set': return a + ' شغل ' + t + ' را به «' + d + '» تغییر داد';
+    case 'job_stat': return a + ' سابقه شغلی ' + t + ' را تغییر داد: ' + d;
+    case 'reward_reject': return a + ' پاداش ' + t + ' (' + d + ') را دریافت نکرد';
+    case 'clan_kick': return a + ' ' + t + ' را از کلن ' + d + ' اخراج کرد';
+    case 'clan_rank': return a + ' رتبه ' + t + ' را در کلن تغییر داد: ' + d;
+    case 'clan_disband': return a + ' کلن ' + t + ' را منحل کرد';
+    case 'clan_set_level': return a + ' سطح کلن ' + t + ' را ' + d + ' کرد';
+    case 'gift_create': return a + ' کد هدیه ' + t + ' را ساخت' + extra;
+    case 'gift_redeem': return a + ' کد هدیه ' + t + ' را استفاده کرد' + extra;
+    case 'gift_delete': return a + ' کد هدیه ' + t + ' را حذف کرد';
+    case 'gift_toggle': return a + ' کد هدیه ' + t + ' را ' + d + ' کرد';
+    case 'server_rename': return a + ' نام لابی را به «' + t + '» تغییر داد';
+    case 'server_access': return a + ' دسترسی‌های لابی ' + t + ' را تغییر داد' + extra;
+    case 'server_hide': return a + ' لابی ' + t + ' را پنهان کرد';
+    case 'server_show': return a + ' لابی ' + t + ' را نمایش داد';
+  }
+  var label = KIND_FA[k] || 'رویداد';
+  return label + ': ' + a + ' ← ' + t + (d ? ' — ' + d : '');
+}
+
+function logRow(e){
+  var s = logSentence(e), x = tehran(e.time);
+  return {
+    cells: [esc(x.date), esc(x.time), esc(s)],
+    card: '<div class="card"><div class="card-sub">' + esc(x.date) + ' · ' + esc(x.time) + '</div><div>' + esc(s) + '</div></div>'
+  };
+}
 
 async function renderLiveBans(){
   setExtra('<select id="banSort" onchange="BAN_SORT=this.value;renderTab()">' +
@@ -588,13 +634,8 @@ async function renderInspect(){
   var chats = (j.chats || []).map(function(m){
     return '<div class="card"><div class="card-sub">' + esc(m.room) + ' · ' + esc(fmtTime(m.create_time)) + '</div><div class="msg">' + esc(msgText(m.content)) + '</div></div>';
   }).join('') || '<div class="empty">پیامی پیدا نشد</div>';
-  var logRows = (j.logs || []).map(function(e){
-    return {
-      cells: [esc(fmtTime(e.time)), esc(e.actor), esc(KIND_FA[e.kind] || e.kind), esc(e.target), esc(e.detail)],
-      card: '<div class="card"><div class="card-title">' + esc(KIND_FA[e.kind] || e.kind) + '</div><div class="card-sub">' + esc(fmtTime(e.time)) + ' · ' + esc(e.actor) + ' → ' + esc(e.target) + '</div><div class="card-sub">' + esc(e.detail) + '</div></div>'
-    };
-  });
-  show(['زمان (UTC)','توسط','عمل','هدف','جزئیات'], logRows, 'رویدادی ثبت نشده');
+  var logRows = (j.logs || []).map(logRow);
+  show(['تاریخ (تهران)','ساعت (تهران)','رویداد'], logRows, 'رویدادی ثبت نشده');
   document.getElementById('cards').innerHTML = summary + '<h3>انتقال‌های سکه</h3><div class="card">' + txs + '</div><h3>پیام‌های چت (همه اتاق‌ها)</h3>' + chats + '<h3>رویدادهای مرتبط</h3>' + document.getElementById('cards').innerHTML;
 }
 
