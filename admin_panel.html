@@ -93,6 +93,7 @@ td .actions{flex-wrap:nowrap}
       <h1>مدیریت Animal</h1>
       <span class="stat" id="stat"></span>
       <button class="ghost" onclick="refresh()">به‌روزرسانی</button>
+      <button class="ghost" onclick="changeAdminName()">نام من</button>
       <button class="ghost" onclick="logout()">خروج</button>
     </div>
     <div class="tabs" id="tabs">
@@ -198,7 +199,7 @@ function importData(input){
 }
 
 async function api(path, body){
-  body = body || {}; body.key = KEY;
+  body = body || {}; body.key = KEY; body.admin_name = localStorage.getItem('animal_admin_name') || '';
   var r = await fetch(path, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)});
   var j = {};
   try { j = await r.json(); } catch(e) {}
@@ -206,7 +207,16 @@ async function api(path, body){
   return j;
 }
 
+function changeAdminName(){
+  var cur = localStorage.getItem('animal_admin_name') || '';
+  var n = prompt('نام شما برای ثبت در رویدادها؟ (نام خودت را بنویس)', cur);
+  if (n === null) return;
+  localStorage.setItem('animal_admin_name', n.trim());
+  toast('نام ثبت شد: ' + (n.trim() || 'بدون نام'));
+}
+
 function start(){
+  if (!localStorage.getItem('animal_admin_name')) changeAdminName();
   document.getElementById('gate').style.display = 'none';
   document.getElementById('app').style.display = 'block';
   refresh();
@@ -445,7 +455,7 @@ var KIND_FA = {
   grant_bazras:'دادن بازرسی', revoke_bazras:'گرفتن بازرسی', grant_admin:'دادن ادمین', revoke_admin:'گرفتن ادمین',
   grant_police:'دادن مجوز پلیس', revoke_police:'گرفتن مجوز پلیس',
   ban:'بن', unban:'رفع بن', give_coin:'افزودن سکه', set_coin:'تعیین سکه', set_title:'تغییر عنوان',
-  gift_create:'ساخت کد هدیه', gift_delete:'حذف کد هدیه', gift_toggle:'تغییر وضعیت کد هدیه', gift_redeem:'استفاده از کد هدیه', job_catalog:'شغل آماده', reward_reject:'رد شدن پاداش سکه', unban_all:'رفع همه بن‌ها', job_set:'تنظیم شغل', job_stat:'سابقه شغلی', clan_set_level:'تغییر سطح کلن', clan_disband:'انحلال کلن', clan_kick:'اخراج از کلن', clan_rank:'تغییر رتبه در کلن', give_all:'سکه به همه', arrest:'حبس (پلیس)', kill:'کشتن (پلیس)', join:'ورود به لابی', leave:'خروج از لابی', salary:'دریافت حقوق', kick_player:'اخراج از لابی'
+  gift_create:'ساخت کد هدیه', gift_delete:'حذف کد هدیه', gift_toggle:'تغییر وضعیت کد هدیه', gift_redeem:'استفاده از کد هدیه', job_catalog:'شغل آماده', reward_reject:'رد شدن پاداش سکه', unban_all:'رفع همه بن‌ها', job_set:'تنظیم شغل', job_stat:'سابقه شغلی', clan_set_level:'تغییر سطح کلن', clan_disband:'انحلال کلن', clan_kick:'اخراج از کلن', clan_rank:'تغییر رتبه در کلن', give_all:'سکه به همه', arrest:'حبس (پلیس)', kill:'کشتن (پلیس)', hire:'گرفتن شغل', join:'ورود به لابی', leave:'خروج از لابی', salary:'دریافت حقوق', kick_player:'اخراج از لابی'
 };
 
 function userHist(username){
@@ -603,6 +613,7 @@ function logSentence(e){
     case 'server_access': return a + ' دسترسی‌های لابی ' + t + ' را تغییر داد' + extra;
     case 'server_hide': return a + ' لابی ' + t + ' را پنهان کرد';
     case 'server_show': return a + ' لابی ' + t + ' را نمایش داد';
+    case 'hire': return t + ' شغل «' + d + '» را گرفت';
     case 'join': return t + ' وارد لابی ' + d + ' شد';
     case 'leave': return t + ' از لابی ' + d + ' خارج شد';
     case 'salary': return t + ' حقوق (' + d + ' سکه) دریافت کرد';
@@ -675,7 +686,7 @@ async function renderEvents(){
     return '<option value="' + k + '"' + (EVF.kind === k ? ' selected' : '') + '>' + esc(KIND_FA[k]) + '</option>';
   }).join('');
   setExtra('<select onchange="evSet(\'kind\', this.value)">' + kindOpts + '</select>' +
-    '<input placeholder="توسط (ادمین/پلیس/سیستم)" value="' + esc(EVF.actor) + '" onchange="evSet(\'actor\', this.value.trim())">' +
+    '<input placeholder="توسط (نام ادمین، پلیس یا سیستم)" value="' + esc(EVF.actor) + '" onchange="evSet(\'actor\', this.value.trim())">' +
     '<input placeholder="کاربر هدف" value="' + esc(EVF.target) + '" onchange="evSet(\'target\', this.value.trim())">' +
     '<input type="date" title="از تاریخ" value="' + esc(EVF.from) + '" onchange="evSet(\'from\', this.value)">' +
     '<input type="date" title="تا تاریخ" value="' + esc(EVF.to) + '" onchange="evSet(\'to\', this.value)">' +

@@ -436,7 +436,8 @@ def _find_account(key):
     return None
 
 
-ADMIN_ACTOR = 'ادمین (کلید)'
+ADMIN_ACTOR_DEFAULT = 'ادمین (کلید)'
+ADMIN_ACTOR = ADMIN_ACTOR_DEFAULT
 
 
 def _admin_ok(body):
@@ -887,8 +888,12 @@ def _redeem_gift_code(a, body):
 
 
 def route_admin(path, body):
+    global ADMIN_ACTOR
     if not _admin_ok(body):
         return 403, {'error': 'bad admin key'}
+    # Requests are serialised under _lock, so the actor name can be set per request.
+    # The name is self-declared by the panel (it is not verified).
+    ADMIN_ACTOR = str((body or {}).get('admin_name') or '').strip()[:40] or ADMIN_ACTOR_DEFAULT
     if path == '/admin/users/':
         now = int(time.time())
         rows = admin_users()
@@ -2068,6 +2073,7 @@ def route(path, body, a):
             for k in stats:
                 stats[k] = 0
         save_state()
+        _log_event('hire', a['username'], a['username'], title)
         log('hire_me ' + a['username'] + ' -> ' + title)
         return 200, {'coin': a['coin'], 'ok': True, 'title': title}
     if path == '/game/transfer_money/':
