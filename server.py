@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # Animal Rush backend - Railway edition (zero dependency, python stdlib only).
 import base64, hashlib, hmac, http.client, json, os, random, re, secrets, threading, time
+from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
@@ -671,6 +672,7 @@ def admin_users():
     return out
 
 
+TEHRAN_OFFSET = timedelta(hours=3, minutes=30)  # Iran has no DST
 PERMANENT_BAN_SECONDS = 100 * 365 * 86400  # "ابدی": far enough to outlast any server
 
 
@@ -739,8 +741,8 @@ def _log_event(kind, actor, target, detail=''):
     state['admin_log_next'] = nxt + 1
     logs.append({'id': nxt, 'kind': kind, 'actor': str(actor or '?'), 'target': str(target or ''),
                  'detail': str(detail)[:200], 'time': time.strftime('%Y-%m-%dT%H:%M:%S', time.gmtime())})
-    if len(logs) > 5000:
-        del logs[0:len(logs) - 5000]
+    if len(logs) > 20000:
+        del logs[0:len(logs) - 20000]
 
 
 # ---- anti-abuse: limit how many accounts one network address can create ----
@@ -1000,16 +1002,46 @@ def route_admin(path, body):
         if isinstance(kinds, str):
             kinds = [kinds]
         user_f = str(body.get('user') or '').strip().lower()
+        actor_f = str(body.get('actor') or '').strip().lower()
+        target_f = str(body.get('target') or '').strip().lower()
         try:
-            limit = max(1, min(500, int(body.get('limit') or 200)))
+            limit = max(1, min(2000, int(body.get('limit') or 200)))
         except (TypeError, ValueError):
             limit = 200
+        try:
+            date_from = datetime.strptime(str(body.get('date_from') or ''), '%Y-%m-%d').date() if body.get('date_from') else None
+            date_to = datetime.strptime(str(body.get('date_to') or ''), '%Y-%m-%d').date() if body.get('date_to') else None
+        except ValueError:
+            return 400, {'error': 'تاریخ نامعتبر است'}
+        hour_from = body.get('hour_from')
+        hour_to = body.get('hour_to')
+        hour_from = int(hour_from) if hour_from not in (None, '') else None
+        hour_to = int(hour_to) if hour_to not in (None, '') else None
         out = []
         for e in reversed(state.get('admin_log', [])):
             if kinds and e.get('kind') not in kinds:
                 continue
-            if user_f and user_f not in e.get('target', '').lower() and user_f not in e.get('actor', '').lower():
+            actor_s = str(e.get('actor', '')).lower()
+            target_s = str(e.get('target', '')).lower()
+            if user_f and user_f not in target_s and user_f not in actor_s:
                 continue
+            if actor_f and actor_f not in actor_s:
+                continue
+            if target_f and target_f not in target_s:
+                continue
+            try:
+                local = datetime.strptime(str(e.get('time', '')), '%Y-%m-%dT%H:%M:%S') + TEHRAN_OFFSET
+            except ValueError:
+                continue
+            if date_from and local.date() < date_from:
+                continue
+            if date_to and local.date() > date_to:
+                continue
+            if hour_from is not None and hour_to is not None:
+                h = local.hour
+                ok = (hour_from <= h <= hour_to) if hour_from <= hour_to else (h >= hour_from or h <= hour_to)
+                if not ok:
+                    continue
             out.append(e)
             if len(out) >= limit:
                 break
@@ -1932,6 +1964,8 @@ def route(path, body, a):
             return 400, {'error': 'invalid coin reward'}
         a['coin'] += value
         a.setdefault('transactions', []).append({'type': 'in', 'amount': value, 'from': key})
+        if key == 'Salary':
+            _log_event('salary', 'سیستم', a['username'], str(value))
         if len(a['transactions']) > 200:
             del a['transactions'][0:len(a['transactions']) - 200]
         save_state()
@@ -2127,7 +2161,15 @@ def route(path, body, a):
         server['bot_count'] = max(0, int(body.get('bot_count') or 0))
         server['updated_at'] = now
         if isinstance(body.get('players'), list):
-            server['players'] = [str(p)[:64] for p in body['players'][:64] if p]
+            new_players = [str(p)[:64] for p in body['players'][:64] if p]
+            old_players = set(server.get('players', []))
+            where = server.get('name', '') + ' (id=' + str(server.get('id')) + ')'
+            for p in new_players:
+                if p not in old_players:
+                    _log_event('join', 'سیستم', p, where)
+            for p in old_players - set(new_players):
+                _log_event('leave', 'سیستم', p, where)
+            server['players'] = new_players
         acked = body.get('acked_kicks')
         if isinstance(acked, list) and acked:
             server['kick_queue'] = [u for u in server.get('kick_queue', []) if u not in acked]

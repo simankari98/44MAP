@@ -104,6 +104,7 @@ td .actions{flex-wrap:nowrap}
       <button data-tab="clans" onclick="tab('clans')">کلن‌ها</button>
       <button data-tab="inspect" onclick="tab('inspect')">بازرسی</button>
       <button data-tab="jobs" onclick="tab('jobs')">شغل‌های آماده</button>
+      <button data-tab="events" onclick="tab('events')">رویدادها</button>
       <button data-tab="chat" onclick="tab('chat')">سابقه چت</button>
       <button data-tab="calls" onclick="tab('calls')">سابقه پلیس</button>
       <button data-tab="gifts" onclick="tab('gifts')">کد هدیه</button>
@@ -275,6 +276,7 @@ function renderTab(){
   if (TAB === 'clans') return renderClans();
   if (TAB === 'inspect') return renderInspect();
   if (TAB === 'jobs') return renderJobCatalog();
+  if (TAB === 'events') return renderEvents();
   if (TAB === 'chat') return renderChat();
   if (TAB === 'calls') return renderCalls();
   if (TAB === 'gifts') return renderGifts();
@@ -443,7 +445,7 @@ var KIND_FA = {
   grant_bazras:'دادن بازرسی', revoke_bazras:'گرفتن بازرسی', grant_admin:'دادن ادمین', revoke_admin:'گرفتن ادمین',
   grant_police:'دادن مجوز پلیس', revoke_police:'گرفتن مجوز پلیس',
   ban:'بن', unban:'رفع بن', give_coin:'افزودن سکه', set_coin:'تعیین سکه', set_title:'تغییر عنوان',
-  gift_create:'ساخت کد هدیه', gift_delete:'حذف کد هدیه', gift_toggle:'تغییر وضعیت کد هدیه', gift_redeem:'استفاده از کد هدیه', job_catalog:'شغل آماده', reward_reject:'رد شدن پاداش سکه', unban_all:'رفع همه بن‌ها', job_set:'تنظیم شغل', job_stat:'سابقه شغلی', clan_set_level:'تغییر سطح کلن', clan_disband:'انحلال کلن', clan_kick:'اخراج از کلن', clan_rank:'تغییر رتبه در کلن', give_all:'سکه به همه', arrest:'حبس (پلیس)', kill:'کشتن (پلیس)'
+  gift_create:'ساخت کد هدیه', gift_delete:'حذف کد هدیه', gift_toggle:'تغییر وضعیت کد هدیه', gift_redeem:'استفاده از کد هدیه', job_catalog:'شغل آماده', reward_reject:'رد شدن پاداش سکه', unban_all:'رفع همه بن‌ها', job_set:'تنظیم شغل', job_stat:'سابقه شغلی', clan_set_level:'تغییر سطح کلن', clan_disband:'انحلال کلن', clan_kick:'اخراج از کلن', clan_rank:'تغییر رتبه در کلن', give_all:'سکه به همه', arrest:'حبس (پلیس)', kill:'کشتن (پلیس)', join:'ورود به لابی', leave:'خروج از لابی', salary:'دریافت حقوق', kick_player:'اخراج از لابی'
 };
 
 function userHist(username){
@@ -601,6 +603,10 @@ function logSentence(e){
     case 'server_access': return a + ' دسترسی‌های لابی ' + t + ' را تغییر داد' + extra;
     case 'server_hide': return a + ' لابی ' + t + ' را پنهان کرد';
     case 'server_show': return a + ' لابی ' + t + ' را نمایش داد';
+    case 'join': return t + ' وارد لابی ' + d + ' شد';
+    case 'leave': return t + ' از لابی ' + d + ' خارج شد';
+    case 'salary': return t + ' حقوق (' + d + ' سکه) دریافت کرد';
+    case 'kick_player': return a + ' درخواست اخراج ' + t + ' از لابی ' + d + ' را داد';
   }
   var label = KIND_FA[k] || 'رویداد';
   return label + ': ' + a + ' ← ' + t + (d ? ' — ' + d : '');
@@ -654,6 +660,40 @@ async function ban(id){
 function inspectUser(username){ INSPECT_USER = username; tab('inspect'); }
 
 var catalogJobs = [];
+var EVF = {kind: '', actor: '', target: '', from: '', to: '', hfrom: '', hto: ''};
+
+function evSet(k, v){ EVF[k] = v; renderTab(); }
+
+function hourOpts(sel){
+  var o = '<option value="">همه</option>';
+  for (var i = 0; i < 24; i++) o += '<option value="' + i + '"' + (String(sel) === String(i) ? ' selected' : '') + '>' + (i < 10 ? '0' : '') + i + ':00</option>';
+  return o;
+}
+
+async function renderEvents(){
+  var kindOpts = '<option value="">همه رویدادها</option>' + Object.keys(KIND_FA).sort().map(function(k){
+    return '<option value="' + k + '"' + (EVF.kind === k ? ' selected' : '') + '>' + esc(KIND_FA[k]) + '</option>';
+  }).join('');
+  setExtra('<select onchange="evSet(\'kind\', this.value)">' + kindOpts + '</select>' +
+    '<input placeholder="توسط (ادمین/پلیس/سیستم)" value="' + esc(EVF.actor) + '" onchange="evSet(\'actor\', this.value.trim())">' +
+    '<input placeholder="کاربر هدف" value="' + esc(EVF.target) + '" onchange="evSet(\'target\', this.value.trim())">' +
+    '<input type="date" title="از تاریخ" value="' + esc(EVF.from) + '" onchange="evSet(\'from\', this.value)">' +
+    '<input type="date" title="تا تاریخ" value="' + esc(EVF.to) + '" onchange="evSet(\'to\', this.value)">' +
+    '<select title="از ساعت" onchange="evSet(\'hfrom\', this.value)">' + hourOpts(EVF.hfrom) + '</select>' +
+    '<select title="تا ساعت" onchange="evSet(\'hto\', this.value)">' + hourOpts(EVF.hto) + '</select>' +
+    '<button class="ghost" onclick="EVF={kind:\'\',actor:\'\',target:\'\',from:\'\',to:\'\',hfrom:\'\',hto:\'\'};renderTab()">پاک کردن فیلتر</button>');
+  var body = {limit: 1000};
+  if (EVF.kind) body.kinds = [EVF.kind];
+  if (EVF.actor) body.actor = EVF.actor;
+  if (EVF.target) body.target = EVF.target;
+  if (EVF.from) body.date_from = EVF.from;
+  if (EVF.to) body.date_to = EVF.to;
+  if (EVF.hfrom !== '' && EVF.hto !== '') { body.hour_from = EVF.hfrom; body.hour_to = EVF.hto; }
+  var j = await api('/admin/logs/', body);
+  if (j.error) { show(['-'], [], 'خطا: ' + j.error); return; }
+  var rows = (j.logs || []).map(logRow);
+  show(['تاریخ (تهران)','ساعت (تهران)','رویداد'], rows, 'رویدادی با این فیلتر پیدا نشد');
+}
 
 function jobPickerHtml(id, jobs){
   if (!jobs.length) return '<div class="card-sub">هنوز شغل آماده‌ای ساخته نشده. از تب «شغل‌های آماده» اضافه کن.</div>';
