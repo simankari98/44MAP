@@ -92,7 +92,10 @@ td .actions{flex-wrap:nowrap}
       <button data-tab="users" class="on" onclick="tab('users')">کاربران</button>
       <button data-tab="police" onclick="tab('police')">مجوز پلیس</button>
       <button data-tab="servers" onclick="tab('servers')">لابی‌ها</button>
-      <button data-tab="bans" onclick="tab('bans')">سابقه بن</button>
+      <button data-tab="bans" onclick="tab('bans')">بن‌های زنده</button>
+      <button data-tab="banhist" onclick="tab('banhist')">سابقه بن</button>
+      <button data-tab="clans" onclick="tab('clans')">کلن‌ها</button>
+      <button data-tab="inspect" onclick="tab('inspect')">بازرسی</button>
       <button data-tab="chat" onclick="tab('chat')">سابقه چت</button>
       <button data-tab="calls" onclick="tab('calls')">سابقه پلیس</button>
       <button data-tab="gifts" onclick="tab('gifts')">کد هدیه</button>
@@ -101,11 +104,12 @@ td .actions{flex-wrap:nowrap}
 
   <div class="toolbar" id="toolbar">
     <input id="search" placeholder="جستجو: نام یا شناسه" oninput="onSearch()">
-    <input id="roomBox" placeholder="اتاق چت (پیش‌فرض PublicChat)" value="PublicChat" style="display:none" oninput="renderTab()">
+    <input id="roomBox" placeholder="اتاق چت (* = همه اتاق‌ها)" value="PublicChat" style="display:none" oninput="renderTab()">
     <button class="g" id="giveAllBtn" onclick="giveAll()">سکه به همه</button>
     <button class="g" id="giftNewBtn" onclick="giftCreate()" style="display:none">ساخت کد هدیه</button>
     <button class="g" onclick="exportData()">خروجی گرفتن دیتا</button>
     <label class="g" style="cursor:pointer">وارد کردن دیتا<input type="file" accept="application/json,.json" onchange="importData(this)" style="display:none"></label>
+    <span id="extra" class="extra"></span>
   </div>
 
   <div class="wrap">
@@ -241,7 +245,10 @@ function renderTab(){
   if (TAB === 'users') return renderUsers();
   if (TAB === 'police') return renderPolice();
   if (TAB === 'servers') return renderServers();
-  if (TAB === 'bans') return renderBans();
+  if (TAB === 'bans') return renderLiveBans();
+  if (TAB === 'banhist') return renderBans();
+  if (TAB === 'clans') return renderClans();
+  if (TAB === 'inspect') return renderInspect();
   if (TAB === 'chat') return renderChat();
   if (TAB === 'calls') return renderCalls();
   if (TAB === 'gifts') return renderGifts();
@@ -259,7 +266,9 @@ function userActions(u){
       '<button class="p" onclick="stealth(' + u.id + ',' + (u.stealth ? 'false' : 'true') + ')">' + (u.stealth ? 'برداشتن مخفی شدن' : 'دادن مخفی شدن') + '</button>' +
       '<button class="p" onclick="adm(' + u.id + ',' + (u.free_admin ? 'false' : 'true') + ')">' + (u.free_admin ? 'گرفتن ادمین' : 'دادن ادمین') + '</button>' +
       '<button onclick="police(' + u.id + ',' + (u.police_license ? 'false' : 'true') + ')">' + (u.police_license ? 'گرفتن مجوز پلیس' : 'دادن مجوز پلیس') + '</button>' +
-      (u.ban_time > 0 ? '<button onclick="unban(' + u.id + ')">رفع بن</button>' : '<button class="b" onclick="ban(' + u.id + ')">بن ۱ ساعت</button>') +
+      (u.ban_time > 0 ? '<button onclick="unban(' + u.id + ')">رفع بن</button>' : '') +
+      '<button class="b" onclick="ban(' + u.id + ')">بن</button>' +
+      '<button class="ghost" onclick="inspectUser(\'' + esc(u.username) + '\')">بازرسی</button>' +
       '<button class="ghost" onclick="userHist(\'' + esc(u.username) + '\')">سابقه</button>' +
     '</div>';
 }
@@ -393,7 +402,7 @@ var KIND_FA = {
   grant_bazras:'دادن بازرسی', revoke_bazras:'گرفتن بازرسی', grant_admin:'دادن ادمین', revoke_admin:'گرفتن ادمین',
   grant_police:'دادن مجوز پلیس', revoke_police:'گرفتن مجوز پلیس',
   ban:'بن', unban:'رفع بن', give_coin:'افزودن سکه', set_coin:'تعیین سکه', set_title:'تغییر عنوان',
-  gift_create:'ساخت کد هدیه', gift_delete:'حذف کد هدیه', gift_toggle:'تغییر وضعیت کد هدیه', gift_redeem:'استفاده از کد هدیه'
+  gift_create:'ساخت کد هدیه', gift_delete:'حذف کد هدیه', gift_toggle:'تغییر وضعیت کد هدیه', gift_redeem:'استفاده از کد هدیه', reward_reject:'رد شدن پاداش سکه', unban_all:'رفع همه بن‌ها', job_set:'تنظیم شغل', job_stat:'سابقه شغلی', clan_set_level:'تغییر سطح کلن', clan_disband:'انحلال کلن', clan_kick:'اخراج از کلن', clan_rank:'تغییر رتبه در کلن', give_all:'سکه به همه'
 };
 
 function userHist(username){
@@ -418,7 +427,6 @@ async function bazras(id,v){ await api('/admin/grant_bazras/', {id:id, value:v})
 async function stealth(id,v){ await api('/admin/grant_stealth/', {id:id, value:v}); toast(v ? 'مخفی شدن داده شد' : 'مخفی شدن برداشته شد'); refresh(); }
 async function adm(id,v){ await api('/admin/grant_bazras/', {id:id, admin:v}); toast(v ? 'ادمین داده شد' : 'ادمین گرفته شد'); refresh(); }
 async function police(id,v){ await api('/admin/grant_police/', {id:id, value:v}); toast(v ? 'مجوز پلیس داده شد' : 'مجوز پلیس گرفته شد'); refresh(); }
-async function ban(id){ await api('/admin/ban/', {id:id, hours:1}); toast('بن شد'); refresh(); }
 async function unban(id){ await api('/admin/unban/', {id:id}); toast('رفع بن شد'); refresh(); }
 async function giveAll(){
   var v = prompt('به همه چند سکه؟', '10000'); if (v === null) return;
@@ -497,6 +505,155 @@ async function giftDelete(code){
   var k = localStorage.getItem('animal_admin_key');
   if (k) { KEY = k; start(); }
 })();
+var BAN_SORT = 'remaining';
+var CLAN_VIEW = null;
+var INSPECT_USER = '';
+var PERMANENT_LABEL = 'ابدی';
+
+function setExtra(html){ document.getElementById('extra').innerHTML = html || ''; }
+
+function fmtLeft(sec, permanent){
+  if (permanent) return PERMANENT_LABEL;
+  sec = Math.max(0, Number(sec || 0));
+  var d = Math.floor(sec / 86400), h = Math.floor((sec % 86400) / 3600), m = Math.floor((sec % 3600) / 60);
+  return (d ? d + ' روز ' : '') + (h ? h + ' ساعت ' : '') + m + ' دقیقه';
+}
+function fmtUnix(t){ if (!t) return '-'; return new Date(t * 1000).toISOString().slice(0, 19).replace('T', ' '); }
+
+async function renderLiveBans(){
+  setExtra('<select id="banSort" onchange="BAN_SORT=this.value;renderTab()">' +
+    '<option value="remaining">زمان باقی‌مانده</option>' +
+    '<option value="oldest">قدیمی‌ترین بن</option>' +
+    '<option value="count">بیشترین تعداد بن</option></select>' +
+    '<button class="g" onclick="unbanAll()">رفع همه بن‌ها</button>');
+  document.getElementById('banSort').value = BAN_SORT;
+  var j = await api('/admin/bans/', {q: q(), sort: BAN_SORT});
+  var rows = (j.bans || []).map(function(b){
+    var left = fmtLeft(b.remaining, b.permanent);
+    var actions = '<button class="g" onclick="unban(' + b.id + ')">رفع بن</button> <button class="ghost" onclick="inspectUser(\'' + esc(b.username) + '\')">بازرسی</button>';
+    return {
+      cells: [esc(b.handle), esc(b.username), esc(left), esc(fmtUnix(b.since)), esc(b.by || '-'), esc(b.reason || '-'), esc(b.count), actions],
+      card: '<div class="card"><div class="card-head"><div class="card-title">' + esc(b.handle) + ' <small>(' + esc(b.username) + ')</small></div><span class="tag bad">' + esc(left) + '</span></div>' +
+            '<div class="kv"><span>توسط: <b>' + esc(b.by || '-') + '</b></span><span>از: <b>' + esc(fmtUnix(b.since)) + '</b></span><span>تعداد بن: <b>' + esc(b.count) + '</b></span></div>' +
+            '<div class="card-sub">دلیل: ' + esc(b.reason || '-') + '</div><div class="actions">' + actions + '</div></div>'
+    };
+  });
+  show(['نام','نام کاربری','باقی‌مانده','شروع بن','توسط','دلیل','تعداد بن','عملیات'], rows, 'بن فعالی وجود ندارد');
+}
+
+async function unbanAll(){
+  if (!confirm('بن همه کاربران برداشته شود؟')) return;
+  var j = await api('/admin/unban_all/', {});
+  toast(j.error ? ('خطا: ' + j.error) : ('بن ' + (j.unbanned || 0) + ' نفر برداشته شد')); refresh();
+}
+
+async function ban(id){
+  var v = prompt('مدت بن بر حسب ساعت؟ یا بنویس «ابدی»', '1'); if (v === null) return;
+  v = v.trim();
+  var body = {id: id};
+  if (v === 'ابدی' || v === 'permanent') body.permanent = true;
+  else { var h = parseFloat(v); if (!(h > 0)) { toast('عدد نامعتبر است'); return; } body.hours = h; }
+  var j = await api('/admin/ban/', body);
+  toast(j.error ? ('خطا: ' + j.error) : 'بن شد'); refresh();
+}
+
+function inspectUser(username){ INSPECT_USER = username; tab('inspect'); }
+
+async function renderInspect(){
+  setExtra('<input id="inspectName" placeholder="نام کاربری" value="' + esc(INSPECT_USER) + '"><button class="g" onclick="inspectUser(document.getElementById(\'inspectName\').value.trim())">نمایش</button>');
+  if (!INSPECT_USER) { show(['-'], [], 'نام کاربری را وارد کن یا از لیست کاربران روی «بازرسی» بزن'); return; }
+  var j = await api('/admin/inspect/', {username: INSPECT_USER});
+  if (j.error) { show(['-'], [], 'خطا: ' + j.error); return; }
+  var u = j.user;
+  var jobs = Object.keys(u.job_stats || {}).map(function(k){ return k + ': ' + (u.job_stats[k] || 0); }).join('، ') || '-';
+  var summary = '<div class="card"><div class="card-head"><div class="card-title">' + esc(u.handle) + ' <small>(' + esc(u.username) + ')</small></div>' +
+    (u.ban_time > 0 ? '<span class="tag bad">بن: ' + esc(fmtLeft(u.ban_time, u.ban_permanent)) + '</span>' : '') + '</div>' +
+    '<div class="kv"><span>سکه: <b class="coin">' + money(u.coin) + '</b></span><span>جام: <b>' + money(u.cup) + '</b></span><span>عنوان: <b>' + esc(u.title || '-') + '</b></span><span>کلن: <b>' + esc(u.clan ? u.clan.name : '-') + '</b></span></div>' +
+    '<div class="kv"><span>بن توسط: <b>' + esc(u.ban_by || '-') + '</b></span><span>دلیل: <b>' + esc(u.ban_reason || '-') + '</b></span><span>از: <b>' + esc(fmtUnix(u.ban_since)) + '</b></span></div>' +
+    '<div class="card-sub">سابقه شغلی: ' + esc(jobs) + '</div>' +
+    '<div class="actions"><button class="b" onclick="ban(' + u.id + ')">بن</button>' + (u.ban_time > 0 ? '<button onclick="unban(' + u.id + ')">رفع بن</button>' : '') +
+    '<button onclick="jobSet(' + u.id + ')">تنظیم شغل / ارتقا</button><button onclick="jobStat(' + u.id + ')">افزودن سابقه شغلی</button></div></div>';
+  var chats = (j.chats || []).map(function(m){
+    return '<div class="card"><div class="card-sub">' + esc(m.room) + ' · ' + esc(fmtTime(m.create_time)) + '</div><div>' + esc(m.content) + '</div></div>';
+  }).join('') || '<div class="empty">پیامی پیدا نشد</div>';
+  var logRows = (j.logs || []).map(function(e){
+    return {
+      cells: [esc(fmtTime(e.time)), esc(e.actor), esc(KIND_FA[e.kind] || e.kind), esc(e.target), esc(e.detail)],
+      card: '<div class="card"><div class="card-title">' + esc(KIND_FA[e.kind] || e.kind) + '</div><div class="card-sub">' + esc(fmtTime(e.time)) + ' · ' + esc(e.actor) + ' → ' + esc(e.target) + '</div><div class="card-sub">' + esc(e.detail) + '</div></div>'
+    };
+  });
+  show(['زمان (UTC)','توسط','عمل','هدف','جزئیات'], logRows, 'رویدادی ثبت نشده');
+  document.getElementById('cards').innerHTML = summary + '<h3>پیام‌های چت (همه اتاق‌ها)</h3>' + chats + '<h3>رویدادهای مرتبط</h3>' + document.getElementById('cards').innerHTML;
+}
+
+async function jobSet(id){
+  var t = prompt('عنوان شغل جدید؟'); if (t === null || !t.trim()) return;
+  var p = confirm('این ارتقا است؟ OK = ارتقا و حفظ سابقه، Cancel = شغل جدید و صفر کردن سابقه');
+  var j = await api('/admin/job_set/', {id: id, title: t.trim(), promote: p});
+  toast(j.error ? ('خطا: ' + j.error) : 'شغل ثبت شد'); renderTab();
+}
+
+async function jobStat(id){
+  var job = prompt('نام شغل؟ (menu, cook, deliver, clean, visit, heal, cash, policeKill, arrest, policeReport, policeReportNormal)'); if (!job) return;
+  var n = prompt('تعداد؟', '1'); if (n === null) return;
+  var mode = confirm('OK = اضافه کردن به سابقه، Cancel = تنظیم دقیق عدد') ? 'add' : 'set';
+  var j = await api('/admin/job_stat/', {id: id, job: job.trim(), amount: parseInt(n, 10) || 0, mode: mode});
+  toast(j.error ? ('خطا: ' + j.error) : 'سابقه ثبت شد'); renderTab();
+}
+
+async function renderClans(){
+  if (CLAN_VIEW) return renderClanMembers();
+  setExtra('');
+  var j = await api('/admin/clans/', {q: q()});
+  var rows = (j.clans || []).map(function(c){
+    var actions = '<button onclick="clanOpen(' + c.id + ')">اعضا</button><button onclick="clanSetLevel(' + c.id + ')">تغییر سطح</button><button class="b" onclick="clanDisband(' + c.id + ')">انحلال</button>';
+    return {
+      cells: [esc(c.id), esc(c.name), esc(c.level), esc(c.members), esc(c.leader || '-'), money(c.bank), money(c.score), actions],
+      card: '<div class="card"><div class="card-head"><div class="card-title">' + esc(c.name) + '</div><span class="tag">سطح ' + esc(c.level) + '</span></div>' +
+            '<div class="kv"><span>اعضا: <b>' + esc(c.members) + '</b></span><span>رهبر: <b>' + esc(c.leader || '-') + '</b></span><span>بانک: <b>' + money(c.bank) + '</b></span></div><div class="actions">' + actions + '</div></div>'
+    };
+  });
+  show(['شناسه','نام','سطح','اعضا','رهبر','بانک','امتیاز','عملیات'], rows, 'کلنی پیدا نشد');
+}
+
+async function clanOpen(id){ CLAN_VIEW = id; renderTab(); }
+
+async function renderClanMembers(){
+  setExtra('<button class="ghost" onclick="CLAN_VIEW=null;renderTab()">بازگشت به کلن‌ها</button>');
+  var j = await api('/admin/clan_detail/', {id: CLAN_VIEW});
+  if (j.error) { CLAN_VIEW = null; toast(j.error); return renderTab(); }
+  var rows = (j.members || []).map(function(m){
+    var actions = '<button onclick="clanRank(' + CLAN_VIEW + ',\'' + esc(m.username) + '\')">رتبه</button><button class="b" onclick="clanKick(' + CLAN_VIEW + ',\'' + esc(m.username) + '\')">اخراج</button>';
+    return {
+      cells: [esc(m.handle), esc(m.username), esc(m.rank), actions],
+      card: '<div class="card"><div class="card-title">' + esc(m.handle) + ' <small>(' + esc(m.username) + ')</small></div><div class="card-sub">' + esc(m.rank) + '</div><div class="actions">' + actions + '</div></div>'
+    };
+  });
+  show(['نام','نام کاربری','رتبه','عملیات'], rows, 'عضوی ندارد');
+  document.getElementById('cards').insertAdjacentHTML('afterbegin', '<h3>' + esc(j.clan.name) + ' · سطح ' + esc(j.clan.level) + '</h3>');
+}
+
+async function clanSetLevel(id){
+  var v = prompt('سطح جدید؟'); if (v === null) return;
+  var j = await api('/admin/clan_set_level/', {id: id, level: parseInt(v, 10) || 0});
+  toast(j.error ? ('خطا: ' + j.error) : 'سطح تغییر کرد'); renderTab();
+}
+async function clanDisband(id){
+  if (!confirm('این کلن منحل شود؟ اعضا از کلن خارج می‌شوند.')) return;
+  var j = await api('/admin/clan_disband/', {id: id});
+  if (CLAN_VIEW === id) CLAN_VIEW = null;
+  toast(j.error ? ('خطا: ' + j.error) : 'کلن منحل شد'); renderTab();
+}
+async function clanKick(id, username){
+  if (!confirm(username + ' از کلن اخراج شود؟')) return;
+  var j = await api('/admin/clan_kick/', {id: id, username: username});
+  toast(j.error ? ('خطا: ' + j.error) : 'اخراج شد'); renderTab();
+}
+async function clanRank(id, username){
+  var r = prompt('رتبه؟ Normal / Elder / Coleader / Leader', 'Normal'); if (r === null) return;
+  var j = await api('/admin/clan_rank/', {id: id, username: username, rank: r.trim()});
+  toast(j.error ? ('خطا: ' + j.error) : 'رتبه تغییر کرد'); renderTab();
+}
 </script>
 </body>
 </html>

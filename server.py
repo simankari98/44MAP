@@ -179,7 +179,12 @@ STARTER_IDS = [1, 2, 3, 5, 7, 8]
 POLICE_JOB_TYPES = [16, 17, 18, 19, 20, 21, 22, 23]
 VOICE_SECRET = os.environ.get('VOICE_SECRET', '')
 GAME_SERVER_TOKEN = os.environ.get('GAME_SERVER_TOKEN', '').strip()
-CLAN_LEVELS = [{'level': i, 'max_count': 10 + i * 10, 'price': 1000 * i} for i in range(1, 6)]
+def _clan_level_info(level):
+    level = max(1, int(level))
+    return {'level': level, 'max_count': 10 + level * 10, 'price': 1000 * level}
+
+
+CLAN_LEVELS = [_clan_level_info(i) for i in range(1, 101)]  # list shown to the client; upgrades go beyond it
 SYNC_PRICES = {
     'character_common': 1000, 'character_rare': 3000, 'character_legendary': 8000, 'character_epic': 20000,
     'character_common_exact': 1500, 'character_rare_exact': 4000, 'character_legendary_exact': 10000,
@@ -650,7 +655,9 @@ def admin_users():
             'bazras': bool(acct.get('bazras')),
             'stealth': bool(acct.get('stealth')),
             'free_admin': bool(acct.get('free_admin')),
-            'ban_time': acct.get('ban_time', 0),
+            'ban_time': _ban_left(acct),
+            'ban_permanent': _ban_left(acct) >= PERMANENT_BAN_SECONDS - 60,
+            'ban_by': acct.get('ban_by', ''),
             'police_license': bool(acct.get('police_license')),
             'hide_leaderboard': bool(acct.get('hide_leaderboard')),
             'online': False,
@@ -659,11 +666,33 @@ def admin_users():
     return out
 
 
-def _apply_ban(acct, seconds):
+PERMANENT_BAN_SECONDS = 100 * 365 * 86400  # "ابدی": far enough to outlast any server
+
+
+BANNED_VIEW_PATHS = ('/game/find_game_v2/', '/game/list_freeride_servers/')
+
+
+def _apply_ban(acct, seconds, actor='', reason=''):
     now = int(time.time())
     seconds = max(0, int(seconds))
     acct['ban_time'] = seconds
     acct['ban_until'] = now + seconds if seconds > 0 else 0
+    if seconds > 0:
+        acct['ban_since'] = now
+        acct['ban_by'] = str(actor or '')[:64]
+        acct['ban_reason'] = str(reason or '')[:200]
+    else:
+        acct['ban_since'] = 0
+        acct['ban_by'] = ''
+        acct['ban_reason'] = ''
+
+
+def _ban_left(acct, now=None):
+    now = int(time.time()) if now is None else int(now)
+    until = int(acct.get('ban_until') or 0)
+    if until:
+        return max(0, until - now)
+    return int(acct.get('ban_time') or 0)
 
 
 def _apply_jail(acct, seconds):
@@ -975,9 +1004,19 @@ def route_admin(path, body):
         _ensure_chat()
         room = str(body.get('room') or 'PublicChat')[:64]
         user_f = str(body.get('user') or '').strip().lower()
-        msgs = state['chat']['rooms'].get(room, [])
-        out = [m for m in msgs if not user_f or user_f in str(m.get('sender_id', '')).lower() or user_f in str(m.get('handle', '')).lower()]
-        return 200, {'rooms': sorted(state['chat']['rooms'].keys()), 'messages': list(reversed(out))[:300]}
+        try:
+            limit = max(1, min(2000, int(body.get('limit') or 300)))
+        except (TypeError, ValueError):
+            limit = 300
+        rooms = list(state['chat']['rooms'].keys()) if room == '*' else [room]
+        out = []
+        for name in rooms:
+            for m in state['chat']['rooms'].get(name, []):
+                if user_f and user_f not in str(m.get('sender_id', '')).lower() and user_f not in str(m.get('handle', '')).lower():
+                    continue
+                out.append(dict(m, room=name))
+        out.sort(key=lambda m: str(m.get('create_time', '')), reverse=True)
+        return 200, {'rooms': sorted(state['chat']['rooms'].keys()), 'messages': out[:limit]}
     if path == '/admin/servers/':
         _prune_game_servers()
         rows = []
@@ -1009,6 +1048,156 @@ def route_admin(path, body):
             _log_event('gift_toggle', ADMIN_ACTOR, _gift_display(gift), 'فعال' if gift['active'] else 'غیرفعال')
         save_state()
         return 200, {'ok': True}
+    if path == '/admin/bans/':
+        now = int(time.time())
+        counts = {}
+        for e in state.get('admin_log', []):
+            if e.get('kind') in ('ban', 'chat_ban'):
+                counts[e.get('target')] = counts.get(e.get('target'), 0) + 1
+        q_text = str(body.get('q') or '').strip().lower()
+        rows = []
+        for un, acct in state.get('accounts', {}).items():
+            left = _ban_left(acct, now)
+            if left <= 0:
+                continue
+            if q_text and q_text not in un.lower() and q_text not in str(acct.get('handle') or '').lower():
+                continue
+            rows.append({'id': state.get('num_ids', {}).get(un, 0), 'username': un, 'handle': acct.get('handle'),
+                         'remaining': left, 'permanent': left >= PERMANENT_BAN_SECONDS - 60,
+                         'since': int(acct.get('ban_since') or 0), 'by': acct.get('ban_by', ''),
+                         'reason': acct.get('ban_reason', ''), 'count': counts.get(un, 0)})
+        sort = str(body.get('sort') or 'remaining')
+        if sort == 'oldest':
+            rows.sort(key=lambda r: r['since'] or now)
+        elif sort == 'count':
+            rows.sort(key=lambda r: r['count'], reverse=True)
+        else:
+            rows.sort(key=lambda r: r['remaining'], reverse=True)
+        return 200, {'bans': rows, 'total': len(rows)}
+    if path == '/admin/unban_all/':
+        n = 0
+        for acct in state.get('accounts', {}).values():
+            if _ban_left(acct) > 0:
+                _apply_ban(acct, 0)
+                n += 1
+        _log_event('unban', ADMIN_ACTOR, 'همه بن‌ها', str(n) + ' نفر')
+        save_state()
+        return 200, {'unbanned': n}
+    if path == '/admin/inspect/':
+        acct = _find_account(body.get('username') or body.get('id'))
+        if acct is None:
+            return 404, {'error': 'no such user'}
+        un = acct['username']
+        _ensure_chat()
+        chats = []
+        for room, msgs in state['chat']['rooms'].items():
+            for m in msgs:
+                if m.get('sender_id') == un:
+                    chats.append(dict(m, room=room))
+        chats.sort(key=lambda m: str(m.get('create_time', '')), reverse=True)
+        logs = [e for e in state.get('admin_log', []) if e.get('target') == un or e.get('actor') == un]
+        clan = _clan_by_id(acct['clan_id']) if acct.get('clan_id') is not None else None
+        return 200, {
+            'user': {'id': state.get('num_ids', {}).get(un, 0), 'username': un, 'handle': acct.get('handle'),
+                     'coin': acct.get('coin', 0), 'cup': acct.get('cup', 0), 'title': acct.get('title', ''),
+                     'ban_time': _ban_left(acct), 'ban_permanent': _ban_left(acct) >= PERMANENT_BAN_SECONDS - 60,
+                     'ban_by': acct.get('ban_by', ''), 'ban_reason': acct.get('ban_reason', ''),
+                     'ban_since': int(acct.get('ban_since') or 0), 'job_stats': acct.get('job_stats', {}),
+                     'clan': ({'id': clan.get('id'), 'name': clan.get('name', '')} if clan else None)},
+            'logs': list(reversed(logs))[:200],
+            'chats': chats[:500],
+        }
+    if path in ('/admin/job_set/', '/admin/job_stat/'):
+        acct = _find_account(body.get('id') or body.get('user_id') or body.get('username'))
+        if acct is None:
+            return 404, {'error': 'no such user'}
+        stats = acct.setdefault('job_stats', {})
+        if path == '/admin/job_set/':
+            title = str(body.get('title') or '').strip()[:40]
+            if not title:
+                return 400, {'error': 'عنوان شغل خالی است'}
+            acct['title'] = title
+            acct['title_color'] = str(body.get('color') or 'FFFFFF')[:6]
+            if not body.get('promote'):
+                for k in stats:
+                    stats[k] = 0
+            _log_event('job_set', ADMIN_ACTOR, acct['username'], title + (' (ارتقا)' if body.get('promote') else ' (شغل جدید)'))
+        else:
+            job = str(body.get('job') or '').strip()[:32]
+            if not job:
+                return 400, {'error': 'نام شغل خالی است'}
+            try:
+                amount = int(body.get('amount') or 0)
+            except (TypeError, ValueError, OverflowError):
+                return 400, {'error': 'تعداد باید عدد باشد'}
+            if body.get('mode') == 'set':
+                stats[job] = max(0, amount)
+            else:
+                stats[job] = max(0, int(stats.get(job, 0)) + amount)
+            _log_event('job_stat', ADMIN_ACTOR, acct['username'], job + ' = ' + str(stats[job]))
+        save_state()
+        return 200, {'ok': True, 'job_stats': stats}
+    if path == '/admin/clans/':
+        q_text = str(body.get('q') or '').strip().lower()
+        out = []
+        for c in _clan_state():
+            if q_text and q_text not in str(c.get('name', '')).lower():
+                continue
+            leader = next((m.get('username') for m in c.get('members', []) if m.get('rank') == 'Leader'), '')
+            out.append({'id': c.get('id'), 'name': c.get('name', ''), 'level': c.get('level', 1),
+                        'members': len(c.get('members', [])), 'leader': leader,
+                        'bank': c.get('bank', 0), 'score': c.get('total_score', 0)})
+        out.sort(key=lambda r: r['level'], reverse=True)
+        return 200, {'clans': out}
+    if path in ('/admin/clan_detail/', '/admin/clan_set_level/', '/admin/clan_disband/', '/admin/clan_kick/', '/admin/clan_rank/'):
+        c = _clan_by_id(body.get('id'))
+        if c is None:
+            return 404, {'error': 'no such clan'}
+        if path == '/admin/clan_detail/':
+            members = []
+            for m in c.get('members', []):
+                acct = state['accounts'].get(m.get('username'), {})
+                members.append({'username': m.get('username'), 'handle': acct.get('handle', m.get('handle', '?')),
+                                'rank': m.get('rank', 'Normal')})
+            return 200, {'clan': {'id': c.get('id'), 'name': c.get('name', ''), 'level': c.get('level', 1), 'bank': c.get('bank', 0)}, 'members': members}
+        if path == '/admin/clan_set_level/':
+            try:
+                level = int(body.get('level') or 0)
+            except (TypeError, ValueError, OverflowError):
+                return 400, {'error': 'سطح باید عدد باشد'}
+            if level < 1 or level > 100000:
+                return 400, {'error': 'سطح باید بین ۱ و ۱۰۰۰۰۰ باشد'}
+            c['level'] = level
+            _log_event('clan_set_level', ADMIN_ACTOR, c.get('name', ''), 'سطح ' + str(level))
+        elif path == '/admin/clan_disband/':
+            for m in c.get('members', []):
+                member_acct = state['accounts'].get(m.get('username'))
+                if member_acct:
+                    member_acct['clan_id'] = None
+            state['clans'] = [x for x in _clan_state() if x is not c]
+            _log_event('clan_disband', ADMIN_ACTOR, c.get('name', ''), 'id=' + str(c.get('id')))
+        elif path == '/admin/clan_kick/':
+            un = str(body.get('username') or '')
+            m = next((x for x in c.get('members', []) if x.get('username') == un), None)
+            if m is None:
+                return 404, {'error': 'عضو پیدا نشد'}
+            c['members'].remove(m)
+            member_acct = state['accounts'].get(un)
+            if member_acct:
+                member_acct['clan_id'] = None
+            _log_event('clan_kick', ADMIN_ACTOR, un, c.get('name', ''))
+        else:
+            un = str(body.get('username') or '')
+            rank = str(body.get('rank') or '')
+            if rank not in CLAN_RANKS:
+                return 400, {'error': 'رتبه نامعتبر است'}
+            m = next((x for x in c.get('members', []) if x.get('username') == un), None)
+            if m is None:
+                return 404, {'error': 'عضو پیدا نشد'}
+            m['rank'] = rank
+            _log_event('clan_rank', ADMIN_ACTOR, un, c.get('name', '') + ' -> ' + rank)
+        save_state()
+        return 200, {'ok': True}
     target = _find_account(body.get('id') or body.get('user_id') or body.get('username'))
     if target is None:
         return 404, {'error': 'no such user'}
@@ -1037,9 +1226,18 @@ def route_admin(path, body):
         target['stealth'] = bool(body.get('value'))
         _log_event('grant_stealth' if target['stealth'] else 'revoke_stealth', ADMIN_ACTOR, target['username'])
     elif path == '/admin/ban/':
-        hours = float(body.get('hours') or 1)
-        _apply_ban(target, int(hours * 3600))
-        _log_event('ban', ADMIN_ACTOR, target['username'], str(hours) + ' ساعت')
+        if body.get('permanent'):
+            seconds, label = PERMANENT_BAN_SECONDS, 'ابدی'
+        else:
+            try:
+                hours = float(body.get('hours') or 1)
+            except (TypeError, ValueError, OverflowError):
+                return 400, {'error': 'مدت بن باید عدد باشد'}
+            if hours <= 0:
+                return 400, {'error': 'مدت بن باید بیشتر از صفر باشد'}
+            seconds, label = int(hours * 3600), str(hours) + ' ساعت'
+        _apply_ban(target, seconds, ADMIN_ACTOR, label)
+        _log_event('ban', ADMIN_ACTOR, target['username'], label)
     elif path == '/admin/unban/':
         _apply_ban(target, 0)
         _log_event('unban', ADMIN_ACTOR, target['username'])
@@ -1213,7 +1411,7 @@ def route_mobile(path, body, a):
             return 404, {}
         if a.get('clan_id') is not None and int(a['clan_id']) != int(c.get('id', -1)):
             return 409, {'error': 'leave your current clan first'}
-        capacity = CLAN_LEVELS[min(max(int(c.get('level', 1)), 1), len(CLAN_LEVELS)) - 1]['max_count']
+        capacity = _clan_level_info(c.get('level', 1))['max_count']
         if len(c.get('members', [])) >= capacity:
             return 409, {'error': 'clan is full'}
         if str(c.get('type', 'Public')).lower() == 'private':
@@ -1280,9 +1478,7 @@ def route_mobile(path, body, a):
         if c is None:
             return 404, {}
         lvl = int(c.get('level', 1))
-        if lvl >= len(CLAN_LEVELS):
-            return 400, {}
-        price = CLAN_LEVELS[lvl]['price']
+        price = _clan_level_info(lvl)['price']
         if path.endswith('with_bank/'):
             if int(c.get('bank', 0)) < price:
                 return 400, {}
@@ -1407,7 +1603,7 @@ def route(path, body, a):
     server_authorized = body.pop('_game_server_authorized', False) is True
     if a is not None:
         _sync_timers(a, now)
-        if int(a.get('ban_time') or 0) > 0 and not server_authorized and path.startswith(('/game/', '/mobile/', '/shop/', '/police/')):
+        if int(a.get('ban_time') or 0) > 0 and not server_authorized and path not in BANNED_VIEW_PATHS and path.startswith(('/game/', '/mobile/', '/shop/', '/police/')):
             return 403, {'error': 'banned', 'ban_time': a['ban_time'], 'coin': a.get('coin', 0)}
     if path in server_routes:
         if GAME_SERVER_TOKEN and not server_authorized:
@@ -1616,9 +1812,17 @@ def route(path, body, a):
             'BattleHeroes': 5000,
             'Salary': 100000,
         }
-        if value < 0 or kind not in limits or value > limits[kind]:
+        key = next((k for k in limits if k.lower() == kind.strip().lower()), None)
+        if key is None or value < 0 or value > limits[key]:
+            # Keep a record so the admin can see which rewards were refused and why.
+            reason = 'نوع ناشناخته' if key is None else 'بیش از سقف %d' % limits[key]
+            _log_event('reward_reject', a['username'], kind[:32], str(value) + ' (' + reason + ')')
+            save_state()
             return 400, {'error': 'invalid coin reward'}
         a['coin'] += value
+        a.setdefault('transactions', []).append({'type': 'in', 'amount': value, 'from': key})
+        if len(a['transactions']) > 200:
+            del a['transactions'][0:len(a['transactions']) - 200]
         save_state()
         return 200, {'coin': a['coin']}
     if path == '/police/jail_reduce/':
@@ -1937,8 +2141,8 @@ def route(path, body, a):
         }
         room_msgs = state['chat']['rooms'].setdefault(room, [])
         room_msgs.append(msg)
-        if len(room_msgs) > 200:
-            del room_msgs[0:len(room_msgs) - 200]
+        if len(room_msgs) > 1000:
+            del room_msgs[0:len(room_msgs) - 1000]
         save_state()
         return 200, {'ok': True, 'id': mid}
     if path == '/chat/fetch/':
@@ -2103,7 +2307,7 @@ def route(path, body, a):
             guilty_id = body.get('arrest_id') or body.get('police_call_id')
             target = _find_account(guilty_id)
             if target and int(body.get('ban_time') or 0) > 0:
-                _apply_ban(target, int(body.get('ban_time') or 0))
+                _apply_ban(target, int(body.get('ban_time') or 0), (a or {}).get('username', 'پلیس'), 'گزارش پلیس')
                 _apply_jail(target, int(body.get('jail_time') or 0))
                 _log_event('ban', (a or {}).get('username', 'پلیس'), target['username'], 'گزارش پلیس: ' + str(target['ban_time'] // 3600) + ' ساعت')
                 save_state()
