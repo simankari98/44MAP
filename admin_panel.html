@@ -65,6 +65,13 @@ small,.muted{color:var(--muted)}
   .table-wrap{display:none}
 }
 .table-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:var(--radius);background:var(--card)}
+.extra{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.extra input,.extra select{min-width:0;flex:1 1 160px}
+.pager{display:flex;gap:12px;justify-content:center;align-items:center;padding:14px 0;color:var(--muted);font-size:14px;flex-wrap:wrap}
+.wrap h3{font-size:14px;color:var(--muted);font-weight:600;margin:18px 0 8px}
+.wrap .card + .card{margin-top:0}
+.tx-row{display:flex;justify-content:space-between;gap:10px;font-size:14px;padding:8px 0;border-bottom:1px solid var(--line)}
+.tx-row:last-child{border-bottom:none}
 table{width:100%;border-collapse:collapse;font-size:14px}
 th,td{padding:10px 12px;border-bottom:1px solid var(--line);text-align:right;vertical-align:middle}
 th{color:var(--muted);font-weight:600;background:#151a22;position:sticky;top:0;white-space:nowrap}
@@ -367,18 +374,18 @@ function msgText(c){
 }
 
 async function renderChat(){
-  var room = document.getElementById('roomBox').value.trim() || 'PublicChat';
   var f = document.getElementById('search').value.trim();
-  var j = await api('/admin/chat/', {room: room, user: f});
+  var room = f ? '*' : (document.getElementById('roomBox').value.trim() || 'PublicChat');
+  var j = await api('/admin/chat/', {room: room, user: f, limit: 1000});
   var rows = (j.messages || []).map(function(m){
     var text = msgText(m.content);
     return {
-      cells: [esc(fmtTime(m.create_time)), esc(m.handle), esc(m.sender_id), '<div class="msg">' + esc(text) + '</div>'],
-      card: '<div class="card"><div class="card-head"><div class="card-title">' + esc(m.handle) + ' <small>(' + esc(m.sender_id) + ')</small></div><small>' + esc(fmtTime(m.create_time)) + '</small></div>' +
+      cells: [esc(fmtTime(m.create_time)), esc(m.room || '-'), esc(m.handle), esc(m.sender_id), '<div class="msg">' + esc(text) + '</div>'],
+      card: '<div class="card"><div class="card-head"><div class="card-title">' + esc(m.handle) + ' <small>(' + esc(m.sender_id) + ')</small></div><small>' + esc(m.room || '') + ' · ' + esc(fmtTime(m.create_time)) + '</small></div>' +
             '<div class="msg">' + esc(text) + '</div></div>'
     };
   });
-  show(['زمان (UTC)','نام نمایشی','کاربری','پیام'], rows, 'پیامی نیست (فقط ۲۰۰ پیام آخر هر اتاق نگه داشته می‌شود)');
+  show(['زمان (UTC)','اتاق','نام نمایشی','کاربری','پیام'], rows, 'پیامی پیدا نشد (هر اتاق فقط ۱۰۰۰ پیام آخر را نگه می‌دارد)');
 }
 
 async function renderCalls(){
@@ -402,7 +409,7 @@ var KIND_FA = {
   grant_bazras:'دادن بازرسی', revoke_bazras:'گرفتن بازرسی', grant_admin:'دادن ادمین', revoke_admin:'گرفتن ادمین',
   grant_police:'دادن مجوز پلیس', revoke_police:'گرفتن مجوز پلیس',
   ban:'بن', unban:'رفع بن', give_coin:'افزودن سکه', set_coin:'تعیین سکه', set_title:'تغییر عنوان',
-  gift_create:'ساخت کد هدیه', gift_delete:'حذف کد هدیه', gift_toggle:'تغییر وضعیت کد هدیه', gift_redeem:'استفاده از کد هدیه', reward_reject:'رد شدن پاداش سکه', unban_all:'رفع همه بن‌ها', job_set:'تنظیم شغل', job_stat:'سابقه شغلی', clan_set_level:'تغییر سطح کلن', clan_disband:'انحلال کلن', clan_kick:'اخراج از کلن', clan_rank:'تغییر رتبه در کلن', give_all:'سکه به همه'
+  gift_create:'ساخت کد هدیه', gift_delete:'حذف کد هدیه', gift_toggle:'تغییر وضعیت کد هدیه', gift_redeem:'استفاده از کد هدیه', reward_reject:'رد شدن پاداش سکه', unban_all:'رفع همه بن‌ها', job_set:'تنظیم شغل', job_stat:'سابقه شغلی', clan_set_level:'تغییر سطح کلن', clan_disband:'انحلال کلن', clan_kick:'اخراج از کلن', clan_rank:'تغییر رتبه در کلن', give_all:'سکه به همه', arrest:'حبس (پلیس)', kill:'کشتن (پلیس)'
 };
 
 function userHist(username){
@@ -573,6 +580,11 @@ async function renderInspect(){
     '<div class="card-sub">سابقه شغلی: ' + esc(jobs) + '</div>' +
     '<div class="actions"><button class="b" onclick="ban(' + u.id + ')">بن</button>' + (u.ban_time > 0 ? '<button onclick="unban(' + u.id + ')">رفع بن</button>' : '') +
     '<button onclick="jobSet(' + u.id + ')">تنظیم شغل / ارتقا</button><button onclick="jobStat(' + u.id + ')">افزودن سابقه شغلی</button></div></div>';
+  var txs = (j.transactions || []).map(function(t){
+    var label = t.type === 'out' ? ('به ' + (t.to || '-')) : ('از ' + (t.from || '-'));
+    var sign = t.type === 'out' ? '-' : '+';
+    return '<div class="tx-row"><span>' + esc(label) + '</span><b class="coin">' + sign + money(t.amount) + '</b></div>';
+  }).join('') || '<div class="empty">انتقالی ثبت نشده</div>';
   var chats = (j.chats || []).map(function(m){
     return '<div class="card"><div class="card-sub">' + esc(m.room) + ' · ' + esc(fmtTime(m.create_time)) + '</div><div>' + esc(m.content) + '</div></div>';
   }).join('') || '<div class="empty">پیامی پیدا نشد</div>';
@@ -583,7 +595,7 @@ async function renderInspect(){
     };
   });
   show(['زمان (UTC)','توسط','عمل','هدف','جزئیات'], logRows, 'رویدادی ثبت نشده');
-  document.getElementById('cards').innerHTML = summary + '<h3>پیام‌های چت (همه اتاق‌ها)</h3>' + chats + '<h3>رویدادهای مرتبط</h3>' + document.getElementById('cards').innerHTML;
+  document.getElementById('cards').innerHTML = summary + '<h3>انتقال‌های سکه</h3><div class="card">' + txs + '</div><h3>پیام‌های چت (همه اتاق‌ها)</h3>' + chats + '<h3>رویدادهای مرتبط</h3>' + document.getElementById('cards').innerHTML;
 }
 
 async function jobSet(id){

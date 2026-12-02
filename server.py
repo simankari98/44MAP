@@ -1106,6 +1106,7 @@ def route_admin(path, body):
                      'clan': ({'id': clan.get('id'), 'name': clan.get('name', '')} if clan else None)},
             'logs': list(reversed(logs))[:200],
             'chats': chats[:500],
+            'transactions': list(reversed(acct.get('transactions', [])))[:200],
         }
     if path in ('/admin/job_set/', '/admin/job_stat/'):
         acct = _find_account(body.get('id') or body.get('user_id') or body.get('username'))
@@ -2322,12 +2323,14 @@ def route(path, body, a):
                 target = _find_account(guilty)
                 if target:
                     _apply_jail(target, max(int(target.get('jail_time') or 0), 60))
+                    _log_event('arrest', a['username'], target['username'], 'حبس ۶۰ ثانیه')
             save_state()
             return 200, {'ok': True}
         if path == '/police/i_kill/':
             target = _find_account(body.get('dead_id'))
             if target:
                 _apply_jail(target, max(int(target.get('jail_time') or 0), 120))
+                _log_event('kill', a['username'], target['username'], 'حبس ۱۲۰ ثانیه')
                 save_state()
             return 200, {'ok': True}
         return 200, {}
