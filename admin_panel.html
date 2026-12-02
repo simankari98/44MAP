@@ -586,7 +586,7 @@ async function renderInspect(){
     return '<div class="tx-row"><span>' + esc(label) + '</span><b class="coin">' + sign + money(t.amount) + '</b></div>';
   }).join('') || '<div class="empty">انتقالی ثبت نشده</div>';
   var chats = (j.chats || []).map(function(m){
-    return '<div class="card"><div class="card-sub">' + esc(m.room) + ' · ' + esc(fmtTime(m.create_time)) + '</div><div>' + esc(m.content) + '</div></div>';
+    return '<div class="card"><div class="card-sub">' + esc(m.room) + ' · ' + esc(fmtTime(m.create_time)) + '</div><div class="msg">' + esc(msgText(m.content)) + '</div></div>';
   }).join('') || '<div class="empty">پیامی پیدا نشد</div>';
   var logRows = (j.logs || []).map(function(e){
     return {
