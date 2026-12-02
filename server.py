@@ -1108,6 +1108,37 @@ def route_admin(path, body):
             'chats': chats[:500],
             'transactions': list(reversed(acct.get('transactions', [])))[:200],
         }
+    if path in ('/admin/jobs_catalog/', '/admin/job_catalog_save/', '/admin/job_catalog_delete/'):
+        catalog = state.setdefault('job_catalog', [])
+        if path == '/admin/jobs_catalog/':
+            return 200, {'jobs': catalog}
+        if path == '/admin/job_catalog_delete/':
+            jid = str(body.get('id') or '')
+            before = len(catalog)
+            state['job_catalog'] = [j for j in catalog if str(j.get('id')) != jid]
+            if len(state['job_catalog']) == before:
+                return 404, {'error': 'شغل پیدا نشد'}
+            _log_event('job_catalog', ADMIN_ACTOR, 'حذف شغل', jid)
+            save_state()
+            return 200, {'ok': True}
+        name = str(body.get('name') or '').strip()[:40]
+        if not name:
+            return 400, {'error': 'نام شغل خالی است'}
+        try:
+            jtype = int(body.get('type') or 0)
+        except (TypeError, ValueError, OverflowError):
+            return 400, {'error': 'نوع شغل باید عدد باشد'}
+        color = str(body.get('color') or 'FFFFFF').strip().lstrip('#')[:6] or 'FFFFFF'
+        jid = str(body.get('id') or '')
+        item = next((j for j in catalog if str(j.get('id')) == jid), None) if jid else None
+        if item is None:
+            state['job_catalog_next'] = int(state.get('job_catalog_next', 1)) + 1
+            item = {'id': state['job_catalog_next'] - 1}
+            catalog.append(item)
+        item.update({'name': name, 'type': jtype, 'color': color})
+        _log_event('job_catalog', ADMIN_ACTOR, name, 'ذخیره شغل آماده')
+        save_state()
+        return 200, {'ok': True, 'job': item}
     if path in ('/admin/job_set/', '/admin/job_stat/'):
         acct = _find_account(body.get('id') or body.get('user_id') or body.get('username'))
         if acct is None:
@@ -1115,10 +1146,20 @@ def route_admin(path, body):
         stats = acct.setdefault('job_stats', {})
         if path == '/admin/job_set/':
             title = str(body.get('title') or '').strip()[:40]
+            color = str(body.get('color') or 'FFFFFF')[:6]
+            cid = str(body.get('catalog_id') or '')
+            if cid:
+                item = next((j for j in state.get('job_catalog', []) if str(j.get('id')) == cid), None)
+                if item is None:
+                    return 404, {'error': 'شغل آماده پیدا نشد'}
+                if item.get('type') in POLICE_JOB_TYPES and not acct.get('police_license'):
+                    return 410, {'error': 'این شغل نیاز به مجوز پلیس دارد'}
+                title = item.get('name', title)
+                color = item.get('color', color)
             if not title:
                 return 400, {'error': 'عنوان شغل خالی است'}
             acct['title'] = title
-            acct['title_color'] = str(body.get('color') or 'FFFFFF')[:6]
+            acct['title_color'] = color
             if not body.get('promote'):
                 for k in stats:
                     stats[k] = 0

@@ -103,6 +103,7 @@ td .actions{flex-wrap:nowrap}
       <button data-tab="banhist" onclick="tab('banhist')">سابقه بن</button>
       <button data-tab="clans" onclick="tab('clans')">کلن‌ها</button>
       <button data-tab="inspect" onclick="tab('inspect')">بازرسی</button>
+      <button data-tab="jobs" onclick="tab('jobs')">شغل‌های آماده</button>
       <button data-tab="chat" onclick="tab('chat')">سابقه چت</button>
       <button data-tab="calls" onclick="tab('calls')">سابقه پلیس</button>
       <button data-tab="gifts" onclick="tab('gifts')">کد هدیه</button>
@@ -268,6 +269,7 @@ function renderTab(){
   if (TAB === 'banhist') return renderBans();
   if (TAB === 'clans') return renderClans();
   if (TAB === 'inspect') return renderInspect();
+  if (TAB === 'jobs') return renderJobCatalog();
   if (TAB === 'chat') return renderChat();
   if (TAB === 'calls') return renderCalls();
   if (TAB === 'gifts') return renderGifts();
@@ -414,7 +416,7 @@ var KIND_FA = {
   grant_bazras:'دادن بازرسی', revoke_bazras:'گرفتن بازرسی', grant_admin:'دادن ادمین', revoke_admin:'گرفتن ادمین',
   grant_police:'دادن مجوز پلیس', revoke_police:'گرفتن مجوز پلیس',
   ban:'بن', unban:'رفع بن', give_coin:'افزودن سکه', set_coin:'تعیین سکه', set_title:'تغییر عنوان',
-  gift_create:'ساخت کد هدیه', gift_delete:'حذف کد هدیه', gift_toggle:'تغییر وضعیت کد هدیه', gift_redeem:'استفاده از کد هدیه', reward_reject:'رد شدن پاداش سکه', unban_all:'رفع همه بن‌ها', job_set:'تنظیم شغل', job_stat:'سابقه شغلی', clan_set_level:'تغییر سطح کلن', clan_disband:'انحلال کلن', clan_kick:'اخراج از کلن', clan_rank:'تغییر رتبه در کلن', give_all:'سکه به همه', arrest:'حبس (پلیس)', kill:'کشتن (پلیس)'
+  gift_create:'ساخت کد هدیه', gift_delete:'حذف کد هدیه', gift_toggle:'تغییر وضعیت کد هدیه', gift_redeem:'استفاده از کد هدیه', job_catalog:'شغل آماده', reward_reject:'رد شدن پاداش سکه', unban_all:'رفع همه بن‌ها', job_set:'تنظیم شغل', job_stat:'سابقه شغلی', clan_set_level:'تغییر سطح کلن', clan_disband:'انحلال کلن', clan_kick:'اخراج از کلن', clan_rank:'تغییر رتبه در کلن', give_all:'سکه به همه', arrest:'حبس (پلیس)', kill:'کشتن (پلیس)'
 };
 
 function userHist(username){
@@ -612,9 +614,57 @@ async function ban(id){
 
 function inspectUser(username){ INSPECT_USER = username; tab('inspect'); }
 
+var catalogJobs = [];
+
+function jobPickerHtml(id, jobs){
+  if (!jobs.length) return '<div class="card-sub">هنوز شغل آماده‌ای ساخته نشده. از تب «شغل‌های آماده» اضافه کن.</div>';
+  var opts = jobs.map(function(x){ return '<option value="' + esc(x.id) + '">' + esc(x.name) + '</option>'; }).join('');
+  return '<div class="actions"><select id="jobPick">' + opts + '</select>' +
+    '<label class="card-sub"><input type="checkbox" id="jobPromote" style="min-height:0;width:auto"> ارتقا (سابقه حفظ شود)</label>' +
+    '<button class="g" onclick="jobGive(' + id + ')">دادن شغل</button></div>';
+}
+
+async function jobGive(id){
+  var sel = document.getElementById('jobPick');
+  var promote = document.getElementById('jobPromote').checked;
+  var j = await api('/admin/job_set/', {id: id, catalog_id: sel.value, promote: promote});
+  toast(j.error ? ('خطا: ' + j.error) : 'شغل داده شد'); renderTab();
+}
+
+async function renderJobCatalog(){
+  setExtra('<button class="g" onclick="jobCatalogEdit()">افزودن شغل آماده</button>');
+  var j = await api('/admin/jobs_catalog/', {});
+  catalogJobs = j.jobs || [];
+  var rows = catalogJobs.map(function(x){
+    var actions = '<button onclick="jobCatalogEdit(' + x.id + ')">ویرایش</button><button class="b" onclick="jobCatalogDelete(' + x.id + ')">حذف</button>';
+    return {
+      cells: [esc(x.id), esc(x.name), esc(x.type), '<span style="color:#' + esc(x.color) + '">■ ' + esc(x.color) + '</span>', actions],
+      card: '<div class="card"><div class="card-title">' + esc(x.name) + '</div><div class="kv"><span>نوع: <b>' + esc(x.type) + '</b></span><span>رنگ: <b style="color:#' + esc(x.color) + '">' + esc(x.color) + '</b></span></div><div class="actions">' + actions + '</div></div>'
+    };
+  });
+  show(['شناسه','نام شغل','نوع','رنگ','عملیات'], rows, 'شغل آماده‌ای ساخته نشده');
+}
+
+async function jobCatalogEdit(id){
+  var cur = catalogJobs.find(function(x){ return x.id === id; }) || {};
+  var name = prompt('نام شغل؟', cur.name || ''); if (name === null || !name.trim()) return;
+  var type = prompt('نوع شغل (عدد)؟ شغل‌های پلیس: ۱۶ تا ۲۳', cur.type !== undefined ? cur.type : '0'); if (type === null) return;
+  var color = prompt('رنگ عنوان؟ کد هگزادسیمال بدون # (مثلاً FFD700)', cur.color || 'FFFFFF'); if (color === null) return;
+  var j = await api('/admin/job_catalog_save/', {id: id || '', name: name.trim(), type: parseInt(type, 10) || 0, color: color.trim()});
+  toast(j.error ? ('خطا: ' + j.error) : 'شغل ذخیره شد'); renderTab();
+}
+
+async function jobCatalogDelete(id){
+  if (!confirm('این شغل آماده حذف شود؟')) return;
+  var j = await api('/admin/job_catalog_delete/', {id: id});
+  toast(j.error ? ('خطا: ' + j.error) : 'حذف شد'); renderTab();
+}
+
 async function renderInspect(){
   setExtra('<input id="inspectName" placeholder="نام کاربری" value="' + esc(INSPECT_USER) + '"><button class="g" onclick="inspectUser(document.getElementById(\'inspectName\').value.trim())">نمایش</button>');
   if (!INSPECT_USER) { show(['-'], [], 'نام کاربری را وارد کن یا از لیست کاربران روی «بازرسی» بزن'); return; }
+  var cat = await api('/admin/jobs_catalog/', {});
+  catalogJobs = cat.jobs || [];
   var j = await api('/admin/inspect/', {username: INSPECT_USER});
   if (j.error) { show(['-'], [], 'خطا: ' + j.error); return; }
   var u = j.user;
@@ -625,7 +675,7 @@ async function renderInspect(){
     '<div class="kv"><span>بن توسط: <b>' + esc(u.ban_by || '-') + '</b></span><span>دلیل: <b>' + esc(u.ban_reason || '-') + '</b></span><span>از: <b>' + esc(fmtUnix(u.ban_since)) + '</b></span></div>' +
     '<div class="card-sub">سابقه شغلی: ' + esc(jobs) + '</div>' +
     '<div class="actions"><button class="b" onclick="ban(' + u.id + ')">بن</button>' + (u.ban_time > 0 ? '<button onclick="unban(' + u.id + ')">رفع بن</button>' : '') +
-    '<button onclick="jobSet(' + u.id + ')">تنظیم شغل / ارتقا</button><button onclick="jobStat(' + u.id + ')">افزودن سابقه شغلی</button></div></div>';
+    '<button onclick="jobStat(' + u.id + ')">افزودن سابقه شغلی</button></div>' + jobPickerHtml(u.id, catalogJobs) + '</div>';
   var txs = (j.transactions || []).map(function(t){
     var label = t.type === 'out' ? ('به ' + (t.to || '-')) : ('از ' + (t.from || '-'));
     var sign = t.type === 'out' ? '-' : '+';
