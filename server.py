@@ -1817,8 +1817,13 @@ def route(path, body, a):
         save_state()
         return 200, {'ok': True, 'email': email}
     if path == '/account/verify_code/':
-        # Verification is skipped; the account is considered verified once an email is saved.
-        return 200, {'ok': True, 'verified': bool(a.get('email'))}
+        # Fixed code: any account that submits this code is marked verified.
+        code = str(body.get('code') or '').strip()
+        if code != '12345':
+            return 400, {'error': 'invalid code'}
+        a['email_verified'] = True
+        save_state()
+        return 200, {'ok': True, 'verified': True, 'email': a.get('email', '')}
     if path == '/account/remove_email/':
         a['email'] = ''
         save_state()
