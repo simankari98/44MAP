@@ -1809,9 +1809,16 @@ def route(path, body, a):
     if path in ('/account/tutorial_started/', '/account/tutorial_finished/', '/account/nakama_connect/', '/account/server_test_fail/', '/game/request_error/'):
         return 200, {}
     if path == '/account/request_code/':
-        return 503, {'error': 'email verification service is not configured'}
+        # No verification code is sent: the email is saved to the account directly.
+        email = str(body.get('email') or '').strip()[:254]
+        if '@' not in email or '.' not in email.split('@')[-1]:
+            return 400, {'error': 'invalid email'}
+        a['email'] = email
+        save_state()
+        return 200, {'ok': True, 'email': email}
     if path == '/account/verify_code/':
-        return 503, {'error': 'email verification service is not configured'}
+        # Verification is skipped; the account is considered verified once an email is saved.
+        return 200, {'ok': True, 'verified': bool(a.get('email'))}
     if path == '/account/remove_email/':
         a['email'] = ''
         save_state()
