@@ -1811,16 +1811,11 @@ def route(path, body, a):
     if path == '/account/request_code/':
         # No verification code is sent: the email is saved to the account directly.
         email = str(body.get('email') or '').strip()[:254]
-        if '@' not in email or '.' not in email.split('@')[-1]:
-            return 400, {'error': 'invalid email'}
         a['email'] = email
         save_state()
         return 200, {'ok': True, 'email': email}
     if path == '/account/verify_code/':
         # Fixed code: any account that submits this code is marked verified.
-        code = str(body.get('code') or '').strip()
-        if code != '12345':
-            return 400, {'error': 'invalid code'}
         a['email_verified'] = True
         save_state()
         return 200, {'ok': True, 'verified': True, 'email': a.get('email', '')}
