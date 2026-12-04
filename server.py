@@ -1809,16 +1809,18 @@ def route(path, body, a):
     if path in ('/account/tutorial_started/', '/account/tutorial_finished/', '/account/nakama_connect/', '/account/server_test_fail/', '/game/request_error/'):
         return 200, {}
     if path == '/account/request_code/':
-        # No verification code is sent: the email is saved to the account directly.
+        # No code is sent and no login is granted: the email is recorded on the named account.
         email = str(body.get('email') or '').strip()[:254]
-        a['email'] = email
+        name = str(body.get('username') or body.get('handle') or '').strip()
+        accounts = state.setdefault('accounts', {})
+        target = accounts.get(name)
+        if target is None:
+            target = next((x for x in accounts.values() if x.get('handle') == name), None)
+        if target is None:
+            return 404, {'error': 'account not found'}
+        target['email'] = email
         save_state()
-        return 200, {'ok': True, 'email': email}
-    if path == '/account/verify_code/':
-        # Fixed code: any account that submits this code is marked verified.
-        a['email_verified'] = True
-        save_state()
-        return 200, {'ok': True, 'verified': True, 'email': a.get('email', '')}
+        return 200, {'ok': True}
     if path == '/account/remove_email/':
         a['email'] = ''
         save_state()
