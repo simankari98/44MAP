@@ -890,6 +890,23 @@ def _redeem_gift_code(a, body):
     return 200, {'coin': a['coin'], 'added': coin}
 
 
+def bot_set_email(body):
+    """Called by the Telegram-style bot: records an email on the account with this game ID."""
+    email = str(body.get('email') or '').strip()[:254]
+    if not re.fullmatch(r'[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}', email):
+        return 400, {'error': 'invalid email'}
+    name = str(body.get('game_id') or '').strip()
+    accounts = state.setdefault('accounts', {})
+    target = accounts.get(name)
+    if target is None:
+        target = next((x for x in accounts.values() if x.get('handle') == name), None)
+    if target is None:
+        return 404, {'error': 'account not found'}
+    target['email'] = email
+    save_state()
+    return 200, {'ok': True}
+
+
 def route_admin(path, body):
     global ADMIN_ACTOR
     if not _admin_ok(body):
@@ -2601,6 +2618,16 @@ class Handler(BaseHTTPRequestHandler):
         if GAME_SERVER_TOKEN and hmac.compare_digest(game_server_token, GAME_SERVER_TOKEN):
             body['_game_server_authorized'] = True
         path = self.path.split('?')[0]
+        if path == '/bot/set_email/':
+            bot_key = os.environ.get('BOT_EMAIL_KEY', '')
+            given = (self.headers.get('X-Bot-Key') or '').encode('utf-8')
+            if not bot_key or not hmac.compare_digest(given, bot_key.encode('utf-8')):
+                self._send(403, {'error': 'forbidden'})
+                return
+            with _lock:
+                code, obj = bot_set_email(body)
+            self._send(code, obj)
+            return
         if path.startswith('/admin/'):
             with _lock:
                 try:
